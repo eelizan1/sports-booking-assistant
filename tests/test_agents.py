@@ -1,0 +1,128 @@
+"""The agents and router, driven by a scripted fake Claude (no API calls)."""
+
+import json
+
+from booking_assistant.agents.admin_agent import AdminAgent
+from booking_assistant.agents.booking_agent import BookingAgent
+from booking_assistant.router import MessageRouter
+from tests.conftest import ALICE, COACH
+from tests.fakes import FakeClaude, FakeSms, text, tool
+
+
+def make_router(fake, repo, booking, settings, clock):
+    for name, phone in settings.demo_clients:
+        repo.set_client_name(phone, name)
+    return MessageRouter(
+        BookingAgent(fake, "claude-opus-5-5", "medium", repo, booking, settings),
+        AdminAgent(fake, "claude-opus-5-5", "medium", repo, booking),
+        booking,
+        FakeSms(repo),
+        repo,
+        repo,
+        COACH,
+        clock,
+    )
+
+
+def test_client_asks_for_friday_and_books(repo, booking, settings, clock):
+    fake = FakeClaude(
+        [tool("find_open_times", start_day="2026-12-18")],
+        [text("Friday I have 8, 9 and 10am, or 5pm. Which works?")],
+        [tool("book_lesson", day="2026-12-18", start_time="09:00")],
+        [text("Held! Pay here: https://pay.test/1")],
+    )
+    router = make_router(fake, repo, booking, settings, clock)
+
+    assert "Friday" in router.handle(ALICE, "i want to book a session for this friday")
+    # The prompt maps weekdays to dates, so "this friday" resolves without asking.
+    assert "2026-12-18 Friday" in fake.calls[0]["system"]
+    assert "9:00 AM" in fake.tool_results[0]["content"]
+
+    router.handle(ALICE, "9am please")
+    # The second turn sees the whole conversation.
+    assert [m["role"] for m in fake.calls[2]["messages"]] == ["user", "assistant", "user"]
+    assert json.loads(fake.tool_results[1]["content"])["payment_link"] == "https://pay.test/1"
+
+
+def test_rule_errors_go_back_to_claude(repo, booking, settings, clock):
+    fake = FakeClaude([tool("book_lesson", day="2026-12-19", start_time="14:00")], [text("2pm isn't open.")])
+    make_router(fake, repo, booking, settings, clock).handle(ALICE, "sat 2pm")
+    assert fake.tool_results[0]["is_error"] and "isn't available" in fake.tool_results[0]["content"]
+
+
+def test_coach_upcoming_bookings_use_names(repo, booking, settings, clock):
+    booking.book(ALICE, __import__("datetime").datetime(2026, 12, 19, 9), 1)
+    fake = FakeClaude([tool("list_bookings", start_day="2026-12-17", end_day="2026-12-30")], [text("Sat 9am Alice")])
+    make_router(fake, repo, booking, settings, clock).handle(COACH, "any upcoming bookings?")
+    lesson = json.loads(fake.tool_results[0]["content"])["lessons"][0]
+    assert lesson["clients"][0] == {"name": "Alice", "players": 1, "status": "awaiting payment"}
+
+
+def test_rain_cancel_needs_a_yes_in_a_new_message(repo, booking, settings, clock):
+    booking.book(ALICE, __import__("datetime").datetime(2026, 12, 19, 9), 1)
+    fake = FakeClaude(
+        [tool("preview_cancellation", start_day="2026-12-19", end_day="2026-12-19")],
+        [tool("confirm_cancellation")],  # tries to skip the coach's yes: code refuses
+        [text("This cancels Alice's 9am Saturday. Confirm?")],
+        [tool("confirm_cancellation")],
+        [text("Done, Alice has been texted.")],
+    )
+    router = make_router(fake, repo, booking, settings, clock)
+    router.handle(COACH, "rain cancel saturday")
+    assert fake.tool_results[1]["is_error"]
+    assert booking.upcoming(ALICE)
+
+    router.handle(COACH, "yes")
+    assert json.loads(fake.tool_results[2]["content"])["clients_texted"] == 1
+    assert booking.upcoming(ALICE) == []
+
+
+def test_agent_failure_sends_fallback(repo, booking, settings, clock):
+    fake = FakeClaude()  # empty script: the call raises, like an outage
+    fake.beta.messages.create = lambda **kw: (_ for _ in ()).throw(
+        __import__("anthropic").APIConnectionError(
+            request=__import__("httpx2").Request("POST", "https://api.anthropic.com")
+        )
+    )
+    reply = make_router(fake, repo, booking, settings, clock).handle(ALICE, "hi")
+    assert "coach will text you back" in reply
+
+
+def test_new_number_becomes_a_client_who_must_give_a_name(repo, booking, settings, clock):
+    fake = FakeClaude(
+        [tool("book_lesson", day="2026-12-18", start_time="09:00")],  # tries to book before the name
+        [text("Happy to! What's your name?")],
+        [tool("save_client_name", name="Erin  Park"), tool("book_lesson", day="2026-12-18", start_time="09:00")],
+        [text("Thanks Erin! Held, pay here: https://pay.test/1")],
+    )
+    router = make_router(fake, repo, booking, settings, clock)
+    router.handle("(555) 300-0001", "friday 9am?")
+    assert any(c.phone == "+15553000001" and c.name is None for c in repo.list_clients())
+    assert "new client, name not known yet" in fake.calls[0]["system"]
+    assert fake.tool_results[0]["is_error"] and "name" in fake.tool_results[0]["content"]
+
+    router.handle("+15553000001", "Erin Park")
+    assert json.loads(fake.tool_results[1]["content"])["name"] == "Erin Park"
+    assert json.loads(fake.tool_results[2]["content"])["status"] == "held"
+    assert [c.name for c in repo.list_clients() if c.phone == "+15553000001"] == ["Erin Park"]
+
+
+def test_coach_asks_again_after_a_new_booking_without_an_apology(repo, booking, settings, clock):
+    """The earlier "no bookings" reply was right at the time; the history must show that."""
+    fake = FakeClaude(
+        [tool("list_bookings", start_day="2026-12-17", end_day="2026-12-30")],
+        [text("No upcoming lessons right now.")],
+        [tool("list_bookings", start_day="2026-12-17", end_day="2026-12-30")],
+        [text("Alice, Sat 9am, awaiting payment.")],
+    )
+    router = make_router(fake, repo, booking, settings, clock)
+    router.handle(COACH, "any upcoming bookings?")
+    booking.book(ALICE, __import__("datetime").datetime(2026, 12, 19, 9), 1)  # sends the coach an alert
+    router.handle(COACH, "any upcoming bookings?")
+
+    second = fake.calls[2]
+    history = " ".join(m["content"] for m in second["messages"] if isinstance(m["content"], str))
+    assert "[Looked up before this reply: list_bookings(start_day='2026-12-17'" in history
+    assert "[Automatic text sent by the system] New booking: Alice" in history
+    assert "Each earlier reply was right for the moment it was sent" in second["system"]
+    assert repo.conversation(COACH)[1].author == "agent"

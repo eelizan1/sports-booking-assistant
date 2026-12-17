@@ -1,0 +1,39 @@
+"""Waitlist rules: who can join, and who gets offered a freed spot."""
+
+from __future__ import annotations
+
+from .. import templates
+from ..config import Settings
+from ..models import Slot, WaitlistStatus
+from ..ports import BookingRepository, SmsSender, WaitlistRepository
+
+
+class WaitlistService:
+    def __init__(self, waitlist: WaitlistRepository, bookings: BookingRepository, sms: SmsSender, settings: Settings):
+        self._waitlist = waitlist
+        self._bookings = bookings
+        self._sms = sms
+        self._settings = settings
+
+    def join(self, slot: Slot, phone: str, party_size: int) -> bool:
+        if len(self._waitlist.waiting_entries(slot.id)) >= self._settings.waitlist_max:
+            return False
+        self._waitlist.add_entry(slot.id, phone, party_size)
+        return True
+
+    def offer_freed_seats(self, slot: Slot) -> None:
+        """Text waiting clients, first come first served, while their party still fits."""
+        if slot.cancelled:
+            return
+        free = slot.capacity - self._bookings.seats_taken(slot.id)
+        for entry in self._waitlist.waiting_entries(slot.id):
+            if free <= 0:
+                break
+            if entry.party_size <= free:
+                self._waitlist.set_entry_status(entry.id, WaitlistStatus.OFFERED)
+                self._sms.send(entry.phone, templates.spot_open(slot))
+                free -= entry.party_size
+
+    def close_all(self, slot: Slot) -> None:
+        for entry in self._waitlist.waiting_entries(slot.id):
+            self._waitlist.set_entry_status(entry.id, WaitlistStatus.CLOSED)

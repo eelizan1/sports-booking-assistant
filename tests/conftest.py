@@ -1,0 +1,49 @@
+import os
+from datetime import datetime
+
+import pytest
+
+from booking_assistant.adapters.sql_repository import SqlRepository
+from booking_assistant.config import Settings
+from booking_assistant.services.booking import BookingService
+from booking_assistant.services.schedule import build_slots
+from booking_assistant.services.waitlist import WaitlistService
+from tests.fakes import FakePayments, FakeSms
+
+NOW = datetime(2026, 12, 17, 7, 0)  # Thursday morning
+COACH, ALICE, BOB, CARA = "+15550000000", "+1001", "+1002", "+1003"
+
+
+class Clock:
+    def __init__(self):
+        self.now = NOW
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def settings():
+    return Settings(coach_phone=COACH, demo_clients=(("Alice", ALICE), ("Bob", BOB), ("Cara", CARA)))
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def repo(tmp_path, settings):
+    """A temporary SQLite file, or TEST_DATABASE_URL (for example PostgreSQL) wiped clean."""
+    url = os.getenv("TEST_DATABASE_URL", "").strip()
+    repo = SqlRepository(url or f"sqlite:///{tmp_path / 'test.db'}")
+    if url:
+        repo.reset()
+    repo.ensure_slots(build_slots(settings, NOW.date()))
+    return repo
+
+
+@pytest.fixture
+def booking(repo, settings, clock):
+    sms = FakeSms(repo)
+    return BookingService(repo, WaitlistService(repo, repo, sms, settings), sms, FakePayments(), settings, clock)

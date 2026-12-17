@@ -1,0 +1,191 @@
+"""A small manual tool-use loop on the Claude Messages API (same approach as Juniper).
+
+Each agent supplies a system prompt and its tools. Claude reads the conversation, calls tools to
+look things up or act, and writes the reply. Tools run plain Python: a RuleError becomes an error
+result Claude can explain, and any other failure ends the turn (the router sends a fallback text).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import anthropic
+
+from ..errors import RuleError
+from ..models import Message
+from ..ports import MessageLog
+
+log = logging.getLogger("booking_assistant.agents")
+
+MAX_TOOL_ROUNDS = 8
+HISTORY_LIMIT = 20  # texts of this conversation the agent sees
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+class AgentUnavailable(RuntimeError):
+    """The agent could not produce a reply (API error, refusal, runaway loop)."""
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    handler: Callable[..., Any]
+    properties: dict[str, Any] = field(default_factory=dict)
+    required: list[str] = field(default_factory=list)
+
+    def definition(self) -> dict:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "input_schema": {
+                "type": "object",
+                "properties": self.properties,
+                "required": self.required,
+                "additionalProperties": False,
+            },
+        }
+
+
+DAY = {"type": "string", "description": "Date as YYYY-MM-DD"}
+TIME = {"type": "string", "description": "Start time as 24h HH:MM"}
+
+
+def parse_day(value: str) -> date:
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError:
+        raise RuleError(f"{value!r} is not a date in YYYY-MM-DD form.") from None
+
+
+def parse_start(day: str, time: str) -> datetime:
+    try:
+        return datetime.fromisoformat(f"{parse_day(day).isoformat()}T{str(time).strip()}")
+    except ValueError:
+        raise RuleError(f"{time!r} is not a time in HH:MM form.") from None
+
+
+def date_context(now: datetime, days: int = 14) -> str:
+    """Today plus the next two weeks with weekday names, so 'this Friday' maps to a real date."""
+    lines = [f"Now: {now:%A %Y-%m-%d %H:%M}. Upcoming dates:"]
+    lines += [f"- {(now.date() + timedelta(days=n)):%Y-%m-%d %A}" for n in range(days)]
+    return "\n".join(lines)
+
+
+def history_to_messages(history: list[Message]) -> list[dict]:
+    """Stored texts as alternating user / assistant turns, starting with the person.
+
+    Each text carries its time. Earlier agent replies say which tools they used, and texts sent by code
+    are marked as automatic, so the model knows what it checked before and that things happened in between.
+    """
+    turns: list[dict] = []
+    for msg in history:
+        role = "user" if msg.direction == "in" else "assistant"
+        note = f"[{msg.created_at:%a %b %d %H:%M}]"
+        if msg.author == "system":
+            note += " [Automatic text sent by the system]"
+        elif msg.tools_used:
+            note += f" [Looked up before this reply: {msg.tools_used}]"
+        text = f"{note} {msg.body}"
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"] += "\n\n" + text
+        else:
+            turns.append({"role": role, "content": text})
+    while turns and turns[0]["role"] != "user":
+        turns.pop(0)
+    return turns
+
+
+HISTORY_NOTE = """About the conversation history:
+- Each earlier text starts with its time in brackets, and earlier replies list the tools you used for them. \
+The person never saw those notes. Never write such notes in your replies.
+- Each earlier reply was right for the moment it was sent. Bookings, payments and cancellations happen \
+between texts, so data can change after you answered. That is not a mistake: don't point it out, apologize \
+for it, or correct earlier replies. Answer only the latest message, unless the person asks about an earlier one.
+- Facts about lessons, times and bookings always come from a tool call made for the current message, never \
+from earlier replies.
+- Never comment on how you got an answer (memory, lookups, checks). Just give the answer."""
+
+
+@dataclass
+class AgentReply:
+    text: str
+    tools_used: list[str] = field(default_factory=list)
+
+
+def describe_call(name: str, args: dict | None) -> str:
+    return f"{name}(" + ", ".join(f"{k}={v!r}" for k, v in (args or {}).items()) + ")"
+
+
+class ToolAgent(ABC):
+    def __init__(self, client: anthropic.Anthropic, model: str, effort: str, log_: MessageLog):
+        self._client = client
+        self._model = model
+        self._effort = effort
+        self._log = log_
+
+    @abstractmethod
+    def system_prompt(self, phone: str, now: datetime) -> str: ...
+
+    @abstractmethod
+    def tools(self, phone: str, now: datetime) -> list[Tool]: ...
+
+    def reply(self, phone: str, now: datetime) -> AgentReply:
+        """Answer the latest text from this phone (already stored in the message log)."""
+        messages = history_to_messages(self._log.conversation(phone)[-HISTORY_LIMIT:])
+        return self._run(self.system_prompt(phone, now), messages, self.tools(phone, now))
+
+    def _run(self, system: str, messages: list[dict], tools: list[Tool]) -> AgentReply:
+        by_name = {t.name: t for t in tools}
+        used: list[str] = []
+        definitions = [t.definition() for t in tools]
+        for _ in range(MAX_TOOL_ROUNDS):
+            try:
+                response = self._client.beta.messages.create(
+                    model=self._model,
+                    max_tokens=8000,
+                    system=system,
+                    messages=messages,
+                    tools=definitions,
+                    output_config={"effort": self._effort},
+                    # If a safety classifier declines, retry on a fallback model in the same call.
+                    betas=[FALLBACK_BETA],
+                    fallbacks="default",
+                )
+            except anthropic.APIError as exc:
+                log.exception("Claude API error")
+                raise AgentUnavailable(f"Claude API error: {exc}") from exc
+            if response.stop_reason == "refusal":
+                raise AgentUnavailable("The model declined to answer.")
+
+            messages.append({"role": "assistant", "content": response.content})
+            if response.stop_reason == "pause_turn":
+                continue
+            if response.stop_reason != "tool_use":
+                return AgentReply("\n".join(b.text for b in response.content if b.type == "text").strip(), used)
+
+            results = []
+            for block in (b for b in response.content if b.type == "tool_use"):
+                results.append(self._call(by_name, block))
+                used.append(describe_call(block.name, block.input) + (" failed" if results[-1].get("is_error") else ""))
+            messages.append({"role": "user", "content": results})
+        raise AgentUnavailable("The agent used too many steps without answering.")
+
+    @staticmethod
+    def _call(by_name: dict[str, Tool], block) -> dict:
+        result = {"type": "tool_result", "tool_use_id": block.id}
+        try:
+            tool = by_name.get(block.name)
+            if tool is None:
+                raise RuleError(f"Unknown tool {block.name}.")
+            result["content"] = json.dumps(tool.handler(**(block.input or {})), default=str)
+        except (RuleError, TypeError) as exc:  # a rule said no, or the model sent bad arguments
+            result |= {"content": str(exc), "is_error": True}
+        log.info("tool %s(%s) -> %s", block.name, block.input, result["content"][:300])
+        return result
