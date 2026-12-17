@@ -1,80 +1,153 @@
-# Sports Booking Assistant (POC)
+# Sports Booking Assistant
 
-An SMS-style assistant that books, reschedules and cancels tennis and pickleball lessons,
-fills spots from a waitlist, and handles rain cancels. Streamlit is the demo UI. Data lives in a local SQLite file
-by default, or in PostgreSQL when `DATABASE_URL` is set (same approach as Juniper).
+An AI assistant that runs a tennis and pickleball coach's lesson bookings over text message.
 
-## Run it
+Clients text to book, reschedule or cancel. They get a payment link, and a spot is held for 15 minutes
+until they pay. The coach texts the same number to check the schedule or cancel a rained-out day, and
+gets a text whenever a booking is made, paid, moved, cancelled or left unpaid. When someone cancels, the
+freed spot is offered to the waitlist.
+
+This is a proof of concept. A Streamlit app stands in for the phone (a text simulator), the payment page and
+the coach's dashboard.
+
+<p align="center"><img src="docs/images/phone-texts.png" alt="A client booking a lesson by text, and the coach getting alerts and rain-cancelling a day" width="720"></p>
+
+## Screenshots
+
+**Text simulator.** Text as any client, the coach or a new number. The agent replies like a person.
+
+![Text simulator: a client books a Friday lesson](docs/images/text-simulator.png)
+
+**Coach view.** Automatic alerts for new bookings and payments, and schedule questions in plain English.
+
+![Coach conversation with booking alerts and a weekly summary](docs/images/coach.png)
+
+**Calendar.** The week at a glance, color-coded by status.
+
+![Weekly calendar of lesson slots](docs/images/calendar.png)
+
+**Bookings.** Every upcoming slot with seats, clients and waitlist, filterable by status.
+
+![Bookings table](docs/images/bookings.png)
+
+**Payment page.** Where the payment link in the text goes (a demo, no card is charged).
+
+<img src="docs/images/payment.png" alt="Payment page" width="560">
+
+## Features
+
+- **Natural conversations.** Two Claude agents with tools: a booking agent for clients and an admin agent
+  for the coach. "Can I get a lesson this Friday?" or "anything upcoming?" work without fixed commands.
+- **Rules live in code.** The agents decide what to say. `BookingService` decides every slot, seat, hold,
+  payment and waitlist spot. When a rule says no, the reason goes back to the agent so it can explain.
+- **Private lessons and groups.** 1-on-1 lessons and group sessions for up to 4 players, with a waitlist.
+- **Payment holds.** A booking is held for 15 minutes until the client pays through the link. Unpaid holds
+  are released and the spot is offered to the waitlist.
+- **Coach alerts.** The coach is texted when a client books, pays, reschedules or cancels, and when a hold
+  runs out.
+- **Rain cancels.** The coach says "rain cancel Saturday", sees what would be cancelled, confirms in a
+  second text, and every client booked that day is told.
+- **Demo UI.** Text simulator (text as the coach, any client or a brand-new number), a weekly calendar with
+  color-coded status, a bookings table, and a payment page.
+
+## Quick start
+
+Requires Python 3.10+ and an [Anthropic API key](https://console.anthropic.com/).
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env                 # add your ANTHROPIC_API_KEY
+cp .env.example .env        # then add your ANTHROPIC_API_KEY
 streamlit run app.py
 ```
 
-The tables (`booking.db`) and the coach's slots for the next 7 days are created on startup.
-To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
+On first start the app creates `booking.db` (SQLite), the coach's open slots for the next 7 days and
+four demo clients. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | (required) | Claude API key |
+| `BOOKING_MODEL` | `claude-opus-5-5` | Model used by both agents |
+| `BOOKING_EFFORT` | `medium` | Effort level (`low`, `medium`, `high`) |
+| `DATABASE_URL` | SQLite file `booking.db` | Any SQLAlchemy URL, for example `postgresql://localhost/booking` |
+| `APP_URL` | `http://localhost:8501` | Base URL used in payment links |
+| `COACH_PHONE` | `+15550000000` | Texts from this number go to the admin agent |
+
+Coach hours, hold length, group size and waitlist size are in `booking_assistant/config.py`.
 
 ## Demo script
 
-Open the Text simulator tab, pick who is texting (or "New client number" to text from any number), and
-type the way a real person would. A new number becomes a client; the agent asks their name before booking.
+Open the **Text simulator** tab, choose who is texting, and type the way a real person would.
 
-1. **Booking + payment:** as Alice, "I want to book a session this Friday". The agent lists Friday's open
-   times. Pick one, open the payment link, and press Pay now.
-2. **Waitlist fill:** as Bob, ask for the same time (he's waitlisted). As Alice, "cancel my lesson".
-   Bob gets "Reply YES". As Bob, "yes".
-3. **Reschedule:** as Bob, "can we move it to Sunday at 10?"
-4. **Hold expiry:** book without paying, then press "Expire all holds now".
-5. **Coach schedule:** as Coach, "any upcoming bookings?"
-6. **Rain cancel:** as Coach, "rain cancel Saturday". The agent lists what it would cancel and asks you to
-   confirm. Reply "yes" and everyone booked that day gets a text.
+1. **Book and pay.** As Alice: "I want to book a session this Friday". Pick a time, open the payment link
+   and press Pay now. The coach gets a "New booking" text, then a "Paid" text.
+2. **Waitlist.** As Bob, ask for the same time (he is waitlisted). As Alice: "cancel my lesson". Bob is
+   offered the spot. As Bob: "yes".
+3. **Reschedule.** As Bob: "can we move it to Sunday at 10?"
+4. **Unpaid hold.** Book without paying, then press **Expire all holds now** in the sidebar.
+5. **Coach schedule.** As the coach: "any upcoming bookings?"
+6. **Rain cancel.** As the coach: "rain cancel Saturday", then "yes".
+7. **New client.** Choose "New client number" and text from any number. The agent asks for a name before
+   booking.
 
-The Calendar tab shows the week with one color per status (open, awaiting payment, booked, full, cancelled),
-and the Bookings tab lists the next two weeks with a status filter.
+The chat refreshes every 2 seconds, so texts sent by the system (payment confirmations, coach alerts) appear
+on their own.
 
-## How it's built
+## Architecture
 
 ```
-app.py                      Streamlit UI (stats, Text simulator, Calendar, Bookings, payment page)
+app.py                      Streamlit UI: text simulator, calendar, bookings, payment page
 booking_assistant/
-  config.py                 settings from .env
-  models.py                 Slot, Booking, WaitlistEntry, Message
-  ports.py                  Protocols the services depend on
-  router.py                 coach's number -> admin agent, everyone else -> booking agent (new numbers become clients)
-  phone.py                  phone number normalizing
-  agents/base.py            ToolAgent: Claude tool-use loop over the conversation (same approach as Juniper)
-  agents/booking_agent.py   client tools: find open times, book, my lessons, reschedule, cancel, accept offer
-  agents/admin_agent.py     coach tools: list bookings, preview + confirm cancellation
-  errors.py                 RuleError: a booking rule said no; the agent explains it
-  templates.py              texts code sends on its own (payment, waitlist offers, expiry, rain cancels)
-  services/booking.py       holds, payment, cancel, reschedule, rain cancel, expiry
-  services/waitlist.py      join and offer freed spots
-  services/schedule.py      coach hours -> slots
-  adapters/orm.py           SQLAlchemy tables
-  adapters/                 SQL repository, outbox SMS, fake payments
-tests/                      booking rules, agents (scripted fake Claude) and calendar
+  bootstrap.py              composition root: wires adapters, services, agents and router
+  config.py                 settings from the environment
+  models.py                 Client, Slot, Booking, WaitlistEntry, Message
+  ports.py                  Protocols the services depend on (repository, SMS, payments)
+  router.py                 coach's number -> admin agent, any other number -> booking agent
+  agents/
+    base.py                 ToolAgent: Claude tool-use loop with conversation history
+    booking_agent.py        client tools: open times, book, my lessons, reschedule, cancel, accept offer
+    admin_agent.py          coach tools: list bookings, preview / confirm / discard cancellation
+  services/
+    booking.py              holds, payment, cancel, reschedule, rain cancel, hold expiry, coach alerts
+    waitlist.py             join the waitlist and offer freed spots
+    schedule.py             coach hours -> slots
+  adapters/
+    orm.py                  SQLAlchemy tables
+    sql_repository.py       repository for SQLite or PostgreSQL
+    outbox_sms.py           "sends" texts by saving them (shown in the simulator)
+    fake_payments.py        payment links to the demo payment page
+  templates.py              texts the system sends on its own
+  ui/                       calendar rendering and theme
+tests/                      booking rules, agents (with a scripted fake Claude) and calendar
 ```
 
-- **Two tool-using agents.** The router picks the agent by phone number. Claude reads the conversation (last 20
-  texts), looks things up with tools and writes the reply, so "this Friday" or "anything upcoming?" just work.
-  Code still decides every slot, seat, hold, payment and waitlist spot: tools call `BookingService`, and a
-  `RuleError` comes back to Claude to explain. A client's tools can only touch their own lessons, and the
-  coach's rain cancel needs a yes in a separate message before anything is cancelled.
-- **No background jobs.** Unpaid holds expire when the next message comes in, or when the payment link is opened.
-- **Swappable edges.** Services depend only on `ports.py`. Real SMS (Twilio) or payments (Stripe) are a new adapter plus one line in `bootstrap.py`.
+How a text is handled:
+
+1. The router normalizes the phone number, creates a client for a new number, saves the text and releases
+   any expired holds.
+2. The coach's number goes to the admin agent and every other number goes to the booking agent.
+3. The agent sends Claude the recent conversation (with times and the tools used for each earlier reply)
+   and calls tools until it has an answer. Tools call `BookingService`.
+4. The reply is saved and sent back.
+
+There are no background jobs. Holds expire lazily on the next text or payment.
+
+Services depend only on the Protocols in `ports.py`, so real SMS (for example Twilio) or payments (for
+example Stripe) are a new adapter and one line in `bootstrap.py`.
 
 ## Tests
 
 ```bash
-pytest                                              # temporary SQLite file and a scripted fake Claude, no API key needed
-TEST_DATABASE_URL=postgresql://localhost/booking_test pytest   # run against PostgreSQL instead
+pytest                                                          # temporary SQLite, no API key needed
+TEST_DATABASE_URL=postgresql://localhost/booking_test pytest    # against PostgreSQL
 ```
 
-Careful: the PostgreSQL run empties the tables in that database first.
+The agent tests use a scripted fake Claude client, so they make no API calls. The PostgreSQL run empties
+the tables in that database first.
 
-## Not in the POC yet
+## Roadmap
 
-Court availability, weather API, coach approval mode, packages and credits, recurring lessons,
-group minimums, reminders, student notes, real SMS and payments.
+Not in the proof of concept yet: real SMS and payments, court availability, a weather API, coach approval
+mode, packages and credits, recurring lessons, group minimums, reminders and student notes.

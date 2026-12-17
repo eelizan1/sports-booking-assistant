@@ -119,7 +119,7 @@ def show_conversation(phone: str) -> None:
         for message in conversation:
             incoming = message.direction == "in"
             with st.chat_message("user" if incoming else "assistant", avatar=PERSON if incoming else ASSISTANT):
-                st.write(message.body)
+                st.markdown(message.body.replace("\n", "  \n"))  # keep line breaks from texts
                 st.caption(f"{'' if incoming else 'Assistant, '}{message.created_at:%a %I:%M %p}")
 
 
