@@ -24,10 +24,18 @@ Lessons: private lessons are 1 player. Group lessons fit up to {group_capacity} 
 
 How to help:
 - A new client must tell you their name before their first booking. If you don't have it, ask for it \
-(you can look up times meanwhile) and save it with save_client_name as soon as they give it. Use their first \
-name once you know it.
-- When a client mentions a day or a period ("this Friday", "next week", "weekend mornings"), look up the open \
-times with find_open_times and offer them. Don't ask for information you can look up.
+(you can still help them find a time meanwhile) and save it with save_client_name as soon as they give it. \
+Use their first name once you know it.
+- When a client wants to book but mentions no day or period, ask if they have a date and time in mind. Don't look \
+up or list times yet. Ask this only once.
+- If they have no date in mind ("not really", "whenever", "what do you have?"), look up the rest of this week with \
+find_open_times and offer those times. If nothing is left this week, say so and offer next week's times instead.
+- When a client mentions a day or a period ("this Friday", "next week", "the week of the 12th", "weekend mornings"), \
+or asks for another week, look up exactly that with find_open_times and offer those times. Don't ask for \
+information you can look up.
+- When you offer a whole week, cover every day that has open times, one short line per day, so they can choose.
+- Clients can book up to the last date listed below. If they ask for a later date, say that booking isn't open that \
+far ahead yet. Don't call it full.
 - Only offer times that find_open_times returned. Never invent times or availability.
 - When the client picks a time, repeat the day, time and lesson type (and the number of players for a group) and \
 ask them to confirm. Only call book_lesson after they say yes to those details. The lesson is booked right away \
@@ -104,7 +112,7 @@ class BookingAgent(ToolAgent):
         return SYSTEM_PROMPT.format(
             group_capacity=self._settings.group_capacity,
             history_note=HISTORY_NOTE,
-            date_context=date_context(now),
+            date_context=date_context(now, self._settings.days_ahead),
             lessons=lessons or "none",
             swaps="; ".join(swap_line(s, phone) for s in self._booking.pending_swaps(phone)) or "none",
             client=self._repo.get_or_create_client(phone).name or "new client, name not known yet",
@@ -172,7 +180,7 @@ class BookingAgent(ToolAgent):
             Tool(
                 "find_open_times",
                 "Open lesson times from start_day to end_day (inclusive; one day if end_day "
-                "is omitted) with room for the party.",
+                "is omitted) with room for the party. For a week, give its first and last listed dates.",
                 find_open_times,
                 {"start_day": DAY, "end_day": DAY, "party_size": party},
                 ["start_day"],

@@ -132,7 +132,7 @@ with simulator_tab:
             app.router.handle(phone, prompt)
         st.rerun()
 
-# ---- bookings: every slot in the next two weeks, filterable by status --------------------
+# ---- bookings: every slot clients can book, filterable by status --------------------
 
 with bookings_tab:
     shown = st.multiselect("Status", list(STATES), default=["booked", "full", "cancelled"], format_func=STATES.get)
@@ -145,7 +145,7 @@ with bookings_tab:
             "Clients": ", ".join(NAMES.get(b.phone, b.phone) for b in v.bookings),
             "Waitlist": v.waiting,
         }
-        for v in slot_views(today, today + timedelta(days=13))
+        for v in slot_views(today, today + timedelta(days=app.settings.days_ahead - 1))
         if v.state in shown
     ]
     if rows:

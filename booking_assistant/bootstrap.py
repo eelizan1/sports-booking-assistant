@@ -47,7 +47,7 @@ def build_app(settings: Settings) -> App:
     claude = anthropic.Anthropic()
     router = MessageRouter(
         BookingAgent(claude, settings.model, settings.effort, repo, booking, settings),
-        AdminAgent(claude, settings.model, settings.effort, repo, booking),
+        AdminAgent(claude, settings.model, settings.effort, repo, booking, settings),
         booking,
         sms,
         repo,

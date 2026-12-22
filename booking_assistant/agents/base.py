@@ -71,10 +71,16 @@ def parse_start(day: str, time: str) -> datetime:
         raise RuleError(f"{time!r} is not a time in HH:MM form.") from None
 
 
-def date_context(now: datetime, days: int = 14) -> str:
-    """Today plus the next two weeks with weekday names, so 'this Friday' maps to a real date."""
-    lines = [f"Now: {now:%A %Y-%m-%d %H:%M}. Upcoming dates:"]
-    lines += [f"- {(now.date() + timedelta(days=n)):%Y-%m-%d %A}" for n in range(days)]
+def date_context(now: datetime, days: int) -> str:
+    """The coming dates by week (Monday to Sunday), so 'this Friday' and 'next week' map to real dates."""
+    weeks: dict[date, list[str]] = {}
+    for n in range(days):
+        day = now.date() + timedelta(days=n)
+        weeks.setdefault(day - timedelta(days=day.weekday()), []).append(f"{day:%Y-%m-%d %A}")
+    lines = [f"Now: {now:%A %Y-%m-%d %H:%M}. Upcoming dates, by week:"]
+    for n, (monday, dates) in enumerate(weeks.items()):
+        label = ("This week", "Next week")[n] if n < 2 else f"Week of {monday:%Y-%m-%d}"
+        lines.append(f"- {label}: {', '.join(dates)}")
     return "\n".join(lines)
 
 
