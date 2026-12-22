@@ -7,6 +7,7 @@ from datetime import date, datetime
 import anthropic
 
 from .. import templates
+from ..config import Settings
 from ..errors import RuleError
 from ..ports import Repository
 from ..services.booking import BookingService
@@ -20,7 +21,7 @@ lessons, one line per lesson: day and time, type, and who (name and number of pl
 
 How to help:
 - For questions about bookings ("anything upcoming?", "what's on this week?", "am I free Saturday?"), call \
-list_bookings with the right date range. "Upcoming" with no period means the next 14 days.
+list_bookings with the right date range. "Upcoming" with no period means all the dates listed below.
 - Never state bookings from memory. Always look them up for the current message.
 - To call off lessons (rain, courts closed): first call preview_cancellation and tell the coach exactly \
 which lessons and clients it affects, then ask them to confirm. Only after they reply yes in a new message, \
@@ -42,10 +43,12 @@ class AdminAgent(ToolAgent):
         effort: str,
         repo: Repository,
         booking: BookingService,
+        settings: Settings,
     ):
         super().__init__(client, model, effort, repo)
         self._repo = repo
         self._booking = booking
+        self._settings = settings
         self._pending: dict[str, tuple[date, date, int]] = {}  # phone -> cancellation awaiting a yes
         self._turn = 0
 
@@ -54,7 +57,9 @@ class AdminAgent(ToolAgent):
         return super().reply(phone, now)
 
     def system_prompt(self, phone: str, now: datetime) -> str:
-        return SYSTEM_PROMPT.format(history_note=HISTORY_NOTE, date_context=date_context(now))
+        return SYSTEM_PROMPT.format(
+            history_note=HISTORY_NOTE, date_context=date_context(now, self._settings.days_ahead)
+        )
 
     def tools(self, phone: str, now: datetime) -> list[Tool]:
         b = self._booking
