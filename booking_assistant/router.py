@@ -39,6 +39,7 @@ class MessageRouter:
             self._clients.get_or_create_client(phone)  # a new number becomes a new client on its first text
         self._log.log_message(phone, "in", text)
         self._booking.expire_holds()  # no background job: unpaid holds are released on the next message
+        self._booking.expire_swaps()
         agent = self._admin_agent if phone == self._coach_phone else self._booking_agent
         try:
             result = agent.reply(phone, self._clock())

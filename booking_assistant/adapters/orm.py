@@ -55,6 +55,19 @@ class WaitlistRow(Base):
     status: Mapped[str] = mapped_column(String(20))
 
 
+class SwapRow(Base):
+    """status: pending -> accepted | declined | expired"""
+
+    __tablename__ = "swap_requests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    offered_booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"))
+    wanted_booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"))
+    offered_slot_id: Mapped[int] = mapped_column(ForeignKey("slots.id"))
+    wanted_slot_id: Mapped[int] = mapped_column(ForeignKey("slots.id"))
+    status: Mapped[str] = mapped_column(String(20))
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class MessageRow(Base):
     """Every text in and out, so the demo can show each phone's conversation."""
 

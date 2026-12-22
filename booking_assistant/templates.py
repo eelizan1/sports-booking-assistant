@@ -65,3 +65,36 @@ def coach_rescheduled(client: str, old: Slot, new: Slot) -> str:
 
 def coach_hold_expired(client: str, slot: Slot) -> str:
     return f"Unpaid: {client}'s hold on the {kind(slot)} on {when(slot.starts_at)} expired, so the spot is open again."
+
+
+def swap_requested(offered: Slot, wanted: Slot, expires_at: datetime) -> str:
+    return (
+        f"Swap request: another client would like to trade their {kind(offered)} on {when(offered.starts_at)} "
+        f"for yours on {when(wanted.starts_at)}. Reply YES to swap or NO to keep your lesson. "
+        f"This request expires {when(expires_at)}."
+    )
+
+
+def swap_declined(offered: Slot, wanted: Slot) -> str:
+    return (
+        f"Your swap request for {when(wanted.starts_at)} was declined. "
+        f"You still have your {kind(offered)} on {when(offered.starts_at)}."
+    )
+
+
+def swap_confirmed(old: Slot, new: Slot) -> str:
+    return f"Swap confirmed: your {kind(new)} is now on {when(new.starts_at)} instead of {when(old.starts_at)}."
+
+
+def swap_expired(own: Slot, other: Slot) -> str:
+    return (
+        f"The swap request between your lesson on {when(own.starts_at)} and the one on {when(other.starts_at)} "
+        "has expired. No swap was made."
+    )
+
+
+def coach_swapped(requester: str, offered: Slot, holder: str, wanted: Slot) -> str:
+    return (
+        f"Swap: {requester} and {holder} traded {kind(wanted)}s. {requester} is now on {when(wanted.starts_at)} "
+        f"and {holder} is now on {when(offered.starts_at)}."
+    )

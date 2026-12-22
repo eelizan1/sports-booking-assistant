@@ -21,6 +21,13 @@ class WaitlistStatus(str, Enum):
     CLOSED = "closed"
 
 
+class SwapStatus(str, Enum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    EXPIRED = "expired"
+
+
 @dataclass
 class Client:
     phone: str
@@ -56,6 +63,19 @@ class WaitlistEntry:
     phone: str
     party_size: int
     status: WaitlistStatus
+
+
+@dataclass
+class SwapRequest:
+    """One client offers their booked slot for a slot another client holds."""
+
+    id: int
+    offered_booking_id: int  # the requester's booking
+    wanted_booking_id: int  # the other client's booking
+    offered_slot_id: int  # the slots as they were when the swap was requested
+    wanted_slot_id: int
+    status: SwapStatus
+    expires_at: datetime
 
 
 @dataclass

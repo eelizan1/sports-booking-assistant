@@ -21,6 +21,11 @@ class WaitlistService:
         self._waitlist.add_entry(slot.id, phone, party_size)
         return True
 
+    def leave(self, slot: Slot, phone: str) -> None:
+        for entry in self._waitlist.waiting_entries(slot.id):
+            if entry.phone == phone:
+                self._waitlist.set_entry_status(entry.id, WaitlistStatus.CLOSED)
+
     def offer_freed_seats(self, slot: Slot) -> None:
         """Text waiting clients, first come first served, while their party still fits."""
         if slot.cancelled:
