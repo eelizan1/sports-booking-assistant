@@ -24,7 +24,6 @@ CSS = """
 .card .who {margin-top:.15rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
 
 .open      {background:#ecfdf5; border-color:#10b981; color:#065f46;}
-.held      {background:#fffbeb; border-color:#f59e0b; color:#92400e;}
 .booked    {background:#eff6ff; border-color:#3b82f6; color:#1e3a8a;}
 .full      {background:#eef2ff; border-color:#6366f1; color:#312e81;}
 .cancelled {background:#f3f4f6; border-color:#9ca3af; color:#6b7280; text-decoration:line-through;}

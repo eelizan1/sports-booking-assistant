@@ -25,7 +25,7 @@ from ..models import (
 )
 from .orm import Base, BookingRow, ClientRow, MessageRow, SlotRow, SwapRow, WaitlistRow
 
-ACTIVE = (BookingStatus.HELD.value, BookingStatus.CONFIRMED.value)
+CONFIRMED = BookingStatus.CONFIRMED.value
 
 
 def normalize_url(url: str) -> str:
@@ -41,7 +41,7 @@ def _slot(row: SlotRow) -> Slot:
 
 
 def _booking(row: BookingRow) -> Booking:
-    return Booking(row.id, row.slot_id, row.phone, row.party_size, BookingStatus(row.status), row.hold_expires_at)
+    return Booking(row.id, row.slot_id, row.phone, row.party_size, BookingStatus(row.status))
 
 
 def _entry(row: WaitlistRow) -> WaitlistEntry:
@@ -68,6 +68,7 @@ class SqlRepository:
         self._sessions = sessionmaker(bind=self._engine, expire_on_commit=False)
         Base.metadata.create_all(self._engine)
         self._add_missing_columns()
+        self._convert_payment_statuses()
 
     def _add_missing_columns(self) -> None:
         """Demo-only upgrade for a database made by an older version (as in Juniper). Use Alembic in production."""
@@ -79,6 +80,12 @@ class SqlRepository:
                     col_type = column.type.compile(dialect=self._engine.dialect)
                     with self._engine.begin() as conn:
                         conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {col_type}"))
+
+    def _convert_payment_statuses(self) -> None:
+        """Demo-only upgrade from the version with payment holds: a held spot is now simply booked."""
+        with self._session() as s:
+            for old, new in (("held", BookingStatus.CONFIRMED), ("expired", BookingStatus.CANCELLED)):
+                s.execute(update(BookingRow).where(BookingRow.status == old).values(status=new.value))
 
     @contextmanager
     def _session(self) -> Iterator[Session]:
@@ -146,15 +153,11 @@ class SqlRepository:
 
     # ---- bookings -------------------------------------------------------
 
-    def add_booking(self, slot_id: int, phone: str, party_size: int, hold_expires_at: datetime) -> Booking:
+    def add_booking(self, slot_id: int, phone: str, party_size: int) -> Booking | None:
         with self._session() as s:
-            row = BookingRow(
-                slot_id=slot_id,
-                phone=phone,
-                party_size=party_size,
-                status=BookingStatus.HELD.value,
-                hold_expires_at=hold_expires_at,
-            )
+            if not self._lock_with_room(s, slot_id, party_size):
+                return None
+            row = BookingRow(slot_id=slot_id, phone=phone, party_size=party_size, status=CONFIRMED)
             s.add(row)
             s.flush()
             return _booking(row)
@@ -168,23 +171,22 @@ class SqlRepository:
         with self._session() as s:
             s.execute(update(BookingRow).where(BookingRow.id == booking_id).values(status=status.value))
 
-    def move_booking(self, booking_id: int, slot_id: int) -> None:
+    def move_booking(self, booking_id: int, slot_id: int) -> bool:
         with self._session() as s:
-            s.execute(update(BookingRow).where(BookingRow.id == booking_id).values(slot_id=slot_id))
+            booking = s.get_one(BookingRow, booking_id)
+            return self._lock_with_room(s, slot_id, booking.party_size) and self._move_if_unchanged(
+                s, booking_id, booking.slot_id, slot_id
+            )
 
     def seats_taken(self, slot_id: int) -> int:
         with self._session() as s:
-            return s.scalar(
-                select(func.coalesce(func.sum(BookingRow.party_size), 0)).where(
-                    BookingRow.slot_id == slot_id, BookingRow.status.in_(ACTIVE)
-                )
-            )
+            return self._seats_taken(s, slot_id)
 
     def active_bookings_for_slot(self, slot_id: int) -> list[Booking]:
         with self._session() as s:
             rows = s.scalars(
                 select(BookingRow)
-                .where(BookingRow.slot_id == slot_id, BookingRow.status.in_(ACTIVE))
+                .where(BookingRow.slot_id == slot_id, BookingRow.status == CONFIRMED)
                 .order_by(BookingRow.id)
             )
             return [_booking(r) for r in rows]
@@ -194,19 +196,33 @@ class SqlRepository:
             rows = s.scalars(
                 select(BookingRow)
                 .join(SlotRow, SlotRow.id == BookingRow.slot_id)
-                .where(BookingRow.phone == phone, BookingRow.status.in_(ACTIVE), SlotRow.starts_at > now)
+                .where(BookingRow.phone == phone, BookingRow.status == CONFIRMED, SlotRow.starts_at > now)
                 .order_by(SlotRow.starts_at)
             )
             return [_booking(r) for r in rows]
 
-    def expired_holds(self, now: datetime) -> list[Booking]:
-        with self._session() as s:
-            rows = s.scalars(
-                select(BookingRow).where(
-                    BookingRow.status == BookingStatus.HELD.value, BookingRow.hold_expires_at <= now
-                )
+    @staticmethod
+    def _seats_taken(s: Session, slot_id: int) -> int:
+        return s.scalar(
+            select(func.coalesce(func.sum(BookingRow.party_size), 0)).where(
+                BookingRow.slot_id == slot_id, BookingRow.status == CONFIRMED
             )
-            return [_booking(r) for r in rows]
+        )
+
+    @staticmethod
+    def _lock_slot(s: Session, slot_id: int) -> bool:
+        """Lock the slot until the transaction ends, so two clients can't both take the last seat.
+
+        A no-change UPDATE, because SQLite has no SELECT ... FOR UPDATE. False if the slot is cancelled.
+        """
+        slot = (SlotRow.id == slot_id, ~SlotRow.cancelled)
+        return s.execute(update(SlotRow).where(*slot).values(capacity=SlotRow.capacity)).rowcount == 1
+
+    def _lock_with_room(self, s: Session, slot_id: int, party_size: int) -> bool:
+        return (
+            self._lock_slot(s, slot_id)
+            and self._seats_taken(s, slot_id) + party_size <= s.get_one(SlotRow, slot_id).capacity
+        )
 
     # ---- waitlist -------------------------------------------------------
 
@@ -269,10 +285,13 @@ class SqlRepository:
 
     def accept_swap(self, swap: SwapRequest) -> bool:
         with self._sessions() as s:  # leaving without a commit rolls everything back
+            slot_ids = (swap.offered_slot_id, swap.wanted_slot_id)
             exchanged = (
-                self._close_pending(s, swap.id, SwapStatus.ACCEPTED)
+                all(self._lock_slot(s, slot_id) for slot_id in sorted(slot_ids))
+                and self._close_pending(s, swap.id, SwapStatus.ACCEPTED)
                 and self._move_if_unchanged(s, swap.offered_booking_id, swap.offered_slot_id, swap.wanted_slot_id)
                 and self._move_if_unchanged(s, swap.wanted_booking_id, swap.wanted_slot_id, swap.offered_slot_id)
+                and all(self._seats_taken(s, i) <= s.get_one(SlotRow, i).capacity for i in slot_ids)
             )
             if exchanged:
                 s.commit()
@@ -285,7 +304,7 @@ class SqlRepository:
 
     @staticmethod
     def _move_if_unchanged(s: Session, booking_id: int, from_slot_id: int, to_slot_id: int) -> bool:
-        unchanged = (BookingRow.id == booking_id, BookingRow.slot_id == from_slot_id, BookingRow.status.in_(ACTIVE))
+        unchanged = (BookingRow.id == booking_id, BookingRow.slot_id == from_slot_id, BookingRow.status == CONFIRMED)
         return s.execute(update(BookingRow).where(*unchanged).values(slot_id=to_slot_id)).rowcount == 1
 
     # ---- messages -------------------------------------------------------

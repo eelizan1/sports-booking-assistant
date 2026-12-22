@@ -29,8 +29,11 @@ name once you know it.
 - When a client mentions a day or a period ("this Friday", "next week", "weekend mornings"), look up the open \
 times with find_open_times and offer them. Don't ask for information you can look up.
 - Only offer times that find_open_times returned. Never invent times or availability.
-- When the client picks a time, call book_lesson. If it returns a payment link, send it and say the spot is \
-held for {hold_minutes} minutes until they pay. If it returns waitlisted, tell them you'll text if a spot opens.
+- When the client picks a time, repeat the day, time and lesson type (and the number of players for a group) and \
+ask them to confirm. Only call book_lesson after they say yes to those details. The lesson is booked right away \
+and the coach is told, so then just tell them it's booked. If it returns waitlisted, tell them you'll text if a \
+spot opens.
+- You don't handle payment. If they ask, say they pay the coach the usual way.
 - Before rescheduling or cancelling, check their lessons with my_lessons. Only cancel or reschedule when the \
 client clearly asked for it. If they have more than one lesson and it's unclear which, ask.
 - If they reply yes to a waitlist offer, call accept_waitlist_offer.
@@ -65,10 +68,7 @@ def slot_view(slot: Slot) -> dict:
 
 
 def book_view(result: BookResult) -> dict:
-    view = {"status": result.status, "lesson": slot_view(result.slot)}
-    if result.payment_link:
-        view |= {"payment_link": result.payment_link, "hold_minutes": result.hold_minutes}
-    return view
+    return {"status": result.status, "lesson": slot_view(result.slot)}
 
 
 def swap_view(swap: SwapDetails, phone: str) -> dict:
@@ -99,12 +99,10 @@ class BookingAgent(ToolAgent):
 
     def system_prompt(self, phone: str, now: datetime) -> str:
         lessons = "; ".join(
-            f"{templates.when(s.starts_at)} {templates.kind(s)} ({b.status.value})"
-            for b, s in self._booking.upcoming(phone)
+            f"{templates.when(s.starts_at)} {templates.kind(s)}" for _, s in self._booking.upcoming(phone)
         )
         return SYSTEM_PROMPT.format(
             group_capacity=self._settings.group_capacity,
-            hold_minutes=self._settings.hold_minutes,
             history_note=HISTORY_NOTE,
             date_context=date_context(now),
             lessons=lessons or "none",
@@ -132,11 +130,7 @@ class BookingAgent(ToolAgent):
             return book_view(b.book(phone, parse_start(day, start_time), party_size))
 
         def my_lessons() -> dict:
-            return {
-                "lessons": [
-                    slot_view(s) | {"status": bk.status.value, "players": bk.party_size} for bk, s in b.upcoming(phone)
-                ]
-            }
+            return {"lessons": [slot_view(s) | {"players": bk.party_size} for bk, s in b.upcoming(phone)]}
 
         def reschedule_lesson(
             new_day: str, new_start_time: str, current_day: str | None = None, current_start_time: str | None = None
@@ -185,12 +179,13 @@ class BookingAgent(ToolAgent):
             ),
             Tool(
                 "book_lesson",
-                "Hold a lesson for this client and get a payment link. If it's full, joins the waitlist instead.",
+                "Book a lesson for this client, after they confirmed the details. The coach is texted right away. "
+                "If it's full, joins the waitlist instead.",
                 book_lesson,
                 {"day": DAY, "start_time": TIME, "party_size": party},
                 ["day", "start_time"],
             ),
-            Tool("my_lessons", "This client's upcoming lessons (held or confirmed).", my_lessons),
+            Tool("my_lessons", "This client's upcoming lessons.", my_lessons),
             Tool(
                 "reschedule_lesson",
                 "Move one of this client's lessons to a new time. Give the current day and "

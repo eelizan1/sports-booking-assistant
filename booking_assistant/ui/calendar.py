@@ -6,12 +6,11 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from html import escape
 
-from ..models import Booking, BookingStatus, Slot
+from ..models import Booking, Slot
 
 # state -> (legend label, CSS class). Colors live in theme.py.
 STATES = {
     "open": "Open",
-    "held": "Awaiting payment",
     "booked": "Booked",
     "full": "Full",
     "cancelled": "Cancelled",
@@ -34,8 +33,6 @@ class SlotView:
             return "cancelled"
         if not self.bookings:
             return "open"
-        if any(b.status == BookingStatus.HELD for b in self.bookings):
-            return "held"
         if self.seats_taken >= self.slot.capacity:
             return "full"
         return "booked"

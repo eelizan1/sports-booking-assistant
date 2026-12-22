@@ -28,8 +28,9 @@ def test_client_asks_for_friday_and_books(repo, booking, settings, clock):
     fake = FakeClaude(
         [tool("find_open_times", start_day="2026-12-18")],
         [text("Friday I have 8, 9 and 10am, or 5pm. Which works?")],
+        [text("Private lesson, Friday Dec 18 at 9:00 AM. Shall I book it?")],
         [tool("book_lesson", day="2026-12-18", start_time="09:00")],
-        [text("Held! Pay here: https://pay.test/1")],
+        [text("You're booked for Friday at 9!")],
     )
     router = make_router(fake, repo, booking, settings, clock)
 
@@ -41,7 +42,11 @@ def test_client_asks_for_friday_and_books(repo, booking, settings, clock):
     router.handle(ALICE, "9am please")
     # The second turn sees the whole conversation.
     assert [m["role"] for m in fake.calls[2]["messages"]] == ["user", "assistant", "user"]
-    assert json.loads(fake.tool_results[1]["content"])["payment_link"] == "https://pay.test/1"
+    assert booking.upcoming(ALICE) == [] and repo.conversation(COACH) == []
+
+    router.handle(ALICE, "yes")
+    assert json.loads(fake.tool_results[1]["content"])["status"] == "confirmed"
+    assert repo.conversation(COACH)[-1].body.startswith("New booking: Alice")
 
 
 def test_rule_errors_go_back_to_claude(repo, booking, settings, clock):
@@ -55,7 +60,7 @@ def test_coach_upcoming_bookings_use_names(repo, booking, settings, clock):
     fake = FakeClaude([tool("list_bookings", start_day="2026-12-17", end_day="2026-12-30")], [text("Sat 9am Alice")])
     make_router(fake, repo, booking, settings, clock).handle(COACH, "any upcoming bookings?")
     lesson = json.loads(fake.tool_results[0]["content"])["lessons"][0]
-    assert lesson["clients"][0] == {"name": "Alice", "players": 1, "status": "awaiting payment"}
+    assert lesson["clients"][0] == {"name": "Alice", "players": 1}
 
 
 def test_rain_cancel_needs_a_yes_in_a_new_message(repo, booking, settings, clock):
@@ -93,7 +98,7 @@ def test_new_number_becomes_a_client_who_must_give_a_name(repo, booking, setting
         [tool("book_lesson", day="2026-12-18", start_time="09:00")],  # tries to book before the name
         [text("Happy to! What's your name?")],
         [tool("save_client_name", name="Erin  Park"), tool("book_lesson", day="2026-12-18", start_time="09:00")],
-        [text("Thanks Erin! Held, pay here: https://pay.test/1")],
+        [text("Thanks Erin! You're booked for Friday at 9.")],
     )
     router = make_router(fake, repo, booking, settings, clock)
     router.handle("(555) 300-0001", "friday 9am?")
@@ -103,7 +108,7 @@ def test_new_number_becomes_a_client_who_must_give_a_name(repo, booking, setting
 
     router.handle("+15553000001", "Erin Park")
     assert json.loads(fake.tool_results[1]["content"])["name"] == "Erin Park"
-    assert json.loads(fake.tool_results[2]["content"])["status"] == "held"
+    assert json.loads(fake.tool_results[2]["content"])["status"] == "confirmed"
     assert [c.name for c in repo.list_clients() if c.phone == "+15553000001"] == ["Erin Park"]
 
 
@@ -113,7 +118,7 @@ def test_coach_asks_again_after_a_new_booking_without_an_apology(repo, booking, 
         [tool("list_bookings", start_day="2026-12-17", end_day="2026-12-30")],
         [text("No upcoming lessons right now.")],
         [tool("list_bookings", start_day="2026-12-17", end_day="2026-12-30")],
-        [text("Alice, Sat 9am, awaiting payment.")],
+        [text("Alice, Sat 9am.")],
     )
     router = make_router(fake, repo, booking, settings, clock)
     router.handle(COACH, "any upcoming bookings?")

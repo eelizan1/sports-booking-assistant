@@ -7,7 +7,6 @@ from datetime import date
 
 import anthropic
 
-from .adapters.fake_payments import FakePayments
 from .adapters.outbox_sms import OutboxSms
 from .adapters.sql_repository import SqlRepository
 from .agents.admin_agent import AdminAgent
@@ -44,7 +43,7 @@ def build_app(settings: Settings) -> App:
     sms = OutboxSms(repo)
     waitlist = WaitlistService(repo, repo, sms, settings)
     swaps = SwapService(repo, waitlist, sms, settings)
-    booking = BookingService(repo, waitlist, swaps, sms, FakePayments(settings.app_url), settings)
+    booking = BookingService(repo, waitlist, swaps, sms, settings)
     claude = anthropic.Anthropic()
     router = MessageRouter(
         BookingAgent(claude, settings.model, settings.effort, repo, booking, settings),

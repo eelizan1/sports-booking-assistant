@@ -1,4 +1,4 @@
-"""Test doubles: a scripted Claude client, SMS and payments, so tests make no API calls."""
+"""Test doubles: a scripted Claude client, and SMS, so tests make no API calls."""
 
 from __future__ import annotations
 
@@ -38,8 +38,3 @@ class FakeSms:
 
     def send(self, to, body, author="system", tools_used=None):
         self._log.log_message(to, "out", body, author, tools_used)
-
-
-class FakePayments:
-    def create_link(self, booking):
-        return f"https://pay.test/{booking.id}"

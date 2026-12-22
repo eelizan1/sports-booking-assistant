@@ -1,12 +1,12 @@
 """The booking rules the agents call, tested directly on a real database."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 import pytest
 
 from booking_assistant.errors import RuleError
 from booking_assistant.models import BookingStatus
-from tests.conftest import ALICE, BOB, CARA, COACH, NOW
+from tests.conftest import ALICE, BOB, CARA, COACH
 
 SAT_9 = datetime(2026, 12, 19, 9)
 SAT_6PM = datetime(2026, 12, 19, 18)
@@ -21,22 +21,13 @@ def test_open_slots_for_a_day(booking):
     assert times == [8, 9, 10, 17, 18]
 
 
-def test_book_holds_and_payment_confirms(booking, repo):
-    result = booking.book(ALICE, SAT_9, 1)
-    assert result.status == "held" and result.payment_link == "https://pay.test/1"
-    assert booking.confirm_payment(1) == "Payment received. Thank you!"
-    assert repo.get_booking(1).status == BookingStatus.CONFIRMED
-    assert "You're booked" in last_text(repo, ALICE)
-
-
-def test_coach_is_texted_on_new_hold_and_on_payment(booking, repo):
+def test_book_confirms_at_once_and_texts_the_coach(booking, repo):
     repo.set_client_name(ALICE, "Alice Ng")
-    booking.book(ALICE, SAT_9, 1)
-    assert last_text(repo, COACH) == (
-        "New booking: Alice Ng, private lesson on Sat Dec 19, 9:00 AM. Waiting for payment (15 min hold)."
-    )
-    booking.confirm_payment(1)
-    assert last_text(repo, COACH) == "Paid: Alice Ng is confirmed for the private lesson on Sat Dec 19, 9:00 AM."
+    assert booking.book(ALICE, SAT_9, 1).status == "confirmed"
+    assert repo.get_booking(1).status == BookingStatus.CONFIRMED
+    assert [m.body for m in repo.conversation(COACH)] == [
+        "New booking: Alice Ng, private lesson on Sat Dec 19, 9:00 AM."
+    ]
 
 
 def test_unknown_time_explains_open_times(booking):
@@ -49,7 +40,8 @@ def test_full_slot_waitlists_then_cancel_offers_spot(booking, repo):
     assert booking.book(BOB, SAT_9, 1).status == "waitlisted"
     booking.cancel(ALICE)
     assert "Reply YES" in last_text(repo, BOB)
-    assert booking.accept_offer(BOB).status == "held"
+    assert booking.accept_offer(BOB).status == "confirmed"
+    assert last_text(repo, COACH).startswith("New booking: ")
 
 
 def test_reschedule_moves_booking(booking, repo):
@@ -66,18 +58,9 @@ def test_cancel_asks_which_when_several(booking):
     assert booking.cancel(ALICE, SAT_6PM).starts_at == SAT_6PM
 
 
-def test_expired_hold_frees_spot(booking, repo, clock):
-    booking.book(ALICE, SAT_9, 1)
-    booking.book(BOB, SAT_9, 1)
-    clock.now = NOW + timedelta(minutes=16)
-    booking.expire_holds()
-    assert repo.get_booking(1).status == BookingStatus.EXPIRED
-    assert "Reply YES" in last_text(repo, BOB)
-
-
 def test_group_seats_and_party_limits(booking):
     booking.book(ALICE, SAT_6PM, 3)
-    assert booking.book(BOB, SAT_6PM, 1).status == "held"
+    assert booking.book(BOB, SAT_6PM, 1).status == "confirmed"
     assert booking.book(CARA, SAT_6PM, 1).status == "waitlisted"
     with pytest.raises(RuleError, match="up to 1"):
         booking.book(CARA, SAT_9, 2)
@@ -98,7 +81,7 @@ def test_schedule_lists_only_busy_slots(booking):
     assert summary.slot.starts_at == SAT_9 and summary.waiting == 1
 
 
-def test_coach_is_texted_on_cancel_reschedule_and_expired_hold(booking, repo):
+def test_coach_is_texted_on_cancel_and_reschedule(booking, repo):
     repo.set_client_name(ALICE, "Alice Ng")
     booking.book(ALICE, datetime(2026, 12, 19, 9), 1)
     booking.reschedule(ALICE, datetime(2026, 12, 19, 10))
@@ -108,7 +91,3 @@ def test_coach_is_texted_on_cancel_reschedule_and_expired_hold(booking, repo):
     )
     booking.cancel(ALICE)
     assert last_text(repo, COACH) == "Cancelled: Alice Ng cancelled the private lesson on Sat Dec 19, 10:00 AM."
-
-    booking.book(BOB, datetime(2026, 12, 19, 9), 1)
-    booking.expire_holds(as_of=NOW + timedelta(hours=1))
-    assert last_text(repo, COACH).startswith("Unpaid: ")

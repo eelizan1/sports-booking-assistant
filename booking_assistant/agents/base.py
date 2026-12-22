@@ -105,7 +105,7 @@ def history_to_messages(history: list[Message]) -> list[dict]:
 HISTORY_NOTE = """About the conversation history:
 - Each earlier text starts with its time in brackets, and earlier replies list the tools you used for them. \
 The person never saw those notes. Never write such notes in your replies.
-- Each earlier reply was right for the moment it was sent. Bookings, payments and cancellations happen \
+- Each earlier reply was right for the moment it was sent. Bookings, changes and cancellations happen \
 between texts, so data can change after you answered. That is not a mistake: don't point it out, apologize \
 for it, or correct earlier replies. Answer only the latest message, unless the person asks about an earlier one.
 - Facts about lessons, times and bookings always come from a tool call made for the current message, never \

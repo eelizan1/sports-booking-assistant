@@ -9,7 +9,7 @@ from booking_assistant.services.booking import BookingService
 from booking_assistant.services.schedule import build_slots
 from booking_assistant.services.swaps import SwapService
 from booking_assistant.services.waitlist import WaitlistService
-from tests.fakes import FakePayments, FakeSms
+from tests.fakes import FakeSms
 
 NOW = datetime(2026, 12, 17, 7, 0)  # Thursday morning
 COACH, ALICE, BOB, CARA = "+15550000000", "+1001", "+1002", "+1003"
@@ -49,4 +49,4 @@ def booking(repo, settings, clock):
     sms = FakeSms(repo)
     waitlist = WaitlistService(repo, repo, sms, settings)
     swaps = SwapService(repo, waitlist, sms, settings, clock)
-    return BookingService(repo, waitlist, swaps, sms, FakePayments(), settings, clock)
+    return BookingService(repo, waitlist, swaps, sms, settings, clock)

@@ -33,7 +33,7 @@ class SlotRow(Base):
 
 
 class BookingRow(Base):
-    """status: held -> confirmed | expired | cancelled"""
+    """status: confirmed -> cancelled"""
 
     __tablename__ = "bookings"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -41,7 +41,6 @@ class BookingRow(Base):
     phone: Mapped[str] = mapped_column(String(20))
     party_size: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20))
-    hold_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class WaitlistRow(Base):

@@ -13,7 +13,6 @@ def booking(status, size=1, slot_id=1):
 
 def test_slot_states():
     assert SlotView(SLOT, [], 0).state == "open"
-    assert SlotView(SLOT, [booking(BookingStatus.HELD)], 0).state == "held"
     assert SlotView(SLOT, [booking(BookingStatus.CONFIRMED)], 1).state == "full"
     assert SlotView(GROUP, [booking(BookingStatus.CONFIRMED, 2, 2)], 0).state == "booked"
     assert SlotView(Slot(3, SLOT.starts_at, 1, cancelled=True), [], 0).state == "cancelled"
