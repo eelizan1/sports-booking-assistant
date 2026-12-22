@@ -12,8 +12,18 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import create_engine, func, inspect, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..models import Booking, BookingStatus, Client, Message, Slot, WaitlistEntry, WaitlistStatus
-from .orm import Base, BookingRow, ClientRow, MessageRow, SlotRow, WaitlistRow
+from ..models import (
+    Booking,
+    BookingStatus,
+    Client,
+    Message,
+    Slot,
+    SwapRequest,
+    SwapStatus,
+    WaitlistEntry,
+    WaitlistStatus,
+)
+from .orm import Base, BookingRow, ClientRow, MessageRow, SlotRow, SwapRow, WaitlistRow
 
 ACTIVE = (BookingStatus.HELD.value, BookingStatus.CONFIRMED.value)
 
@@ -36,6 +46,18 @@ def _booking(row: BookingRow) -> Booking:
 
 def _entry(row: WaitlistRow) -> WaitlistEntry:
     return WaitlistEntry(row.id, row.slot_id, row.phone, row.party_size, WaitlistStatus(row.status))
+
+
+def _swap(row: SwapRow) -> SwapRequest:
+    return SwapRequest(
+        row.id,
+        row.offered_booking_id,
+        row.wanted_booking_id,
+        row.offered_slot_id,
+        row.wanted_slot_id,
+        SwapStatus(row.status),
+        row.expires_at,
+    )
 
 
 class SqlRepository:
@@ -217,6 +239,54 @@ class SqlRepository:
     def set_entry_status(self, entry_id: int, status: WaitlistStatus) -> None:
         with self._session() as s:
             s.execute(update(WaitlistRow).where(WaitlistRow.id == entry_id).values(status=status.value))
+
+    # ---- swap requests --------------------------------------------------
+
+    def add_swap(self, offered: Booking, wanted: Booking, expires_at: datetime) -> SwapRequest:
+        with self._session() as s:
+            row = SwapRow(
+                offered_booking_id=offered.id,
+                wanted_booking_id=wanted.id,
+                offered_slot_id=offered.slot_id,
+                wanted_slot_id=wanted.slot_id,
+                status=SwapStatus.PENDING.value,
+                expires_at=expires_at,
+            )
+            s.add(row)
+            s.flush()
+            return _swap(row)
+
+    def list_swaps(self, status: SwapStatus | None = None) -> list[SwapRequest]:
+        query = select(SwapRow).order_by(SwapRow.id)
+        if status:
+            query = query.where(SwapRow.status == status.value)
+        with self._session() as s:
+            return [_swap(r) for r in s.scalars(query)]
+
+    def close_swap(self, swap_id: int, status: SwapStatus) -> bool:
+        with self._session() as s:
+            return self._close_pending(s, swap_id, status)
+
+    def accept_swap(self, swap: SwapRequest) -> bool:
+        with self._sessions() as s:  # leaving without a commit rolls everything back
+            exchanged = (
+                self._close_pending(s, swap.id, SwapStatus.ACCEPTED)
+                and self._move_if_unchanged(s, swap.offered_booking_id, swap.offered_slot_id, swap.wanted_slot_id)
+                and self._move_if_unchanged(s, swap.wanted_booking_id, swap.wanted_slot_id, swap.offered_slot_id)
+            )
+            if exchanged:
+                s.commit()
+            return exchanged
+
+    @staticmethod
+    def _close_pending(s: Session, swap_id: int, status: SwapStatus) -> bool:
+        pending = (SwapRow.id == swap_id, SwapRow.status == SwapStatus.PENDING.value)
+        return s.execute(update(SwapRow).where(*pending).values(status=status.value)).rowcount == 1
+
+    @staticmethod
+    def _move_if_unchanged(s: Session, booking_id: int, from_slot_id: int, to_slot_id: int) -> bool:
+        unchanged = (BookingRow.id == booking_id, BookingRow.slot_id == from_slot_id, BookingRow.status.in_(ACTIVE))
+        return s.execute(update(BookingRow).where(*unchanged).values(slot_id=to_slot_id)).rowcount == 1
 
     # ---- messages -------------------------------------------------------
 

@@ -7,6 +7,7 @@ from booking_assistant.adapters.sql_repository import SqlRepository
 from booking_assistant.config import Settings
 from booking_assistant.services.booking import BookingService
 from booking_assistant.services.schedule import build_slots
+from booking_assistant.services.swaps import SwapService
 from booking_assistant.services.waitlist import WaitlistService
 from tests.fakes import FakePayments, FakeSms
 
@@ -46,4 +47,6 @@ def repo(tmp_path, settings):
 @pytest.fixture
 def booking(repo, settings, clock):
     sms = FakeSms(repo)
-    return BookingService(repo, WaitlistService(repo, repo, sms, settings), sms, FakePayments(), settings, clock)
+    waitlist = WaitlistService(repo, repo, sms, settings)
+    swaps = SwapService(repo, waitlist, sms, settings, clock)
+    return BookingService(repo, waitlist, swaps, sms, FakePayments(), settings, clock)

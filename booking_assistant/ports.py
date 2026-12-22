@@ -5,7 +5,17 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Protocol
 
-from .models import Booking, BookingStatus, Client, Message, Slot, WaitlistEntry, WaitlistStatus
+from .models import (
+    Booking,
+    BookingStatus,
+    Client,
+    Message,
+    Slot,
+    SwapRequest,
+    SwapStatus,
+    WaitlistEntry,
+    WaitlistStatus,
+)
 
 
 class ClientRepository(Protocol):
@@ -40,6 +50,16 @@ class WaitlistRepository(Protocol):
     def set_entry_status(self, entry_id: int, status: WaitlistStatus) -> None: ...
 
 
+class SwapRepository(Protocol):
+    def add_swap(self, offered: Booking, wanted: Booking, expires_at: datetime) -> SwapRequest: ...
+    def list_swaps(self, status: SwapStatus | None = None) -> list[SwapRequest]: ...
+    def close_swap(self, swap_id: int, status: SwapStatus) -> bool:
+        """Close a pending request. False if it was already closed."""
+
+    def accept_swap(self, swap: SwapRequest) -> bool:
+        """Accept a pending request and exchange the two slots, all or nothing. False if anything changed."""
+
+
 class MessageLog(Protocol):
     def log_message(
         self, phone: str, direction: str, body: str, author: str | None = None, tools_used: str | None = None
@@ -47,7 +67,9 @@ class MessageLog(Protocol):
     def conversation(self, phone: str) -> list[Message]: ...
 
 
-class Repository(ClientRepository, SlotRepository, BookingRepository, WaitlistRepository, MessageLog, Protocol):
+class Repository(
+    ClientRepository, SlotRepository, BookingRepository, WaitlistRepository, SwapRepository, MessageLog, Protocol
+):
     """Everything the app stores. One Postgres class implements it."""
 
 

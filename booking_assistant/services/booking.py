@@ -1,4 +1,4 @@
-"""Booking rules: holds, payment, cancel, reschedule, rain cancel, hold expiry.
+"""Booking rules: holds, payment, cancel, reschedule, rain cancel, hold expiry. Swap rules are in swaps.py.
 
 The agents call these through tools. Code decides every slot, seat, hold and payment;
 a RuleError explains why something isn't allowed, and the agent relays it.
@@ -15,6 +15,8 @@ from ..config import Settings
 from ..errors import RuleError
 from ..models import Booking, BookingStatus, Slot, WaitlistStatus
 from ..ports import PaymentProvider, Repository, SmsSender
+from .clients import client_name
+from .swaps import SwapDetails, SwapService
 from .waitlist import WaitlistService
 
 
@@ -38,6 +40,7 @@ class BookingService:
         self,
         repo: Repository,
         waitlist: WaitlistService,
+        swaps: SwapService,
         sms: SmsSender,
         payments: PaymentProvider,
         settings: Settings,
@@ -45,6 +48,7 @@ class BookingService:
     ):
         self._repo = repo
         self._waitlist = waitlist
+        self._swaps = swaps
         self._sms = sms
         self._payments = payments
         self._settings = settings
@@ -104,6 +108,7 @@ class BookingService:
         self._repo.move_booking(booking.id, new_slot.id)
         self._notify_coach(templates.coach_rescheduled(self._client_name(phone), old_slot, new_slot))
         self._waitlist.offer_freed_seats(old_slot)
+        self.expire_swaps()  # an open swap request for the moved lesson can't happen anymore
         return old_slot, new_slot
 
     def cancel(self, phone: str, starts_at: datetime | None = None) -> Slot:
@@ -112,6 +117,7 @@ class BookingService:
         slot = self._repo.get_slot(booking.slot_id)
         self._notify_coach(templates.coach_cancelled(self._client_name(phone), slot))
         self._waitlist.offer_freed_seats(slot)
+        self.expire_swaps()
         return slot
 
     def accept_offer(self, phone: str) -> BookResult:
@@ -123,6 +129,27 @@ class BookingService:
         if slot.cancelled or not self._has_room(slot, entry.party_size):
             raise RuleError(f"The spot for {templates.when(slot.starts_at)} was already taken.")
         return self._hold(slot, phone, entry.party_size)
+
+    # ---- swaps ------------------------------------------------------------
+
+    def request_swap(
+        self, phone: str, wanted_starts_at: datetime, offered_starts_at: datetime | None = None
+    ) -> SwapDetails:
+        self.expire_swaps()
+        offered = self._find_booking(phone, offered_starts_at)
+        return self._swaps.request(offered, self._bookable_slot(wanted_starts_at))
+
+    def respond_to_swap(self, phone: str, accept: bool, starts_at: datetime | None = None) -> SwapDetails:
+        return self._swaps.respond(phone, accept, starts_at)
+
+    def expire_swaps(self, as_of: datetime | None = None) -> None:
+        self._swaps.expire(as_of)
+
+    def pending_swaps(self, phone: str) -> list[SwapDetails]:
+        return self._swaps.pending_for(phone)
+
+    def swap_history(self) -> list[SwapDetails]:
+        return self._swaps.history()
 
     # ---- coach actions ----------------------------------------------------
 
@@ -136,6 +163,7 @@ class BookingService:
                     self._sms.send(booking.phone, templates.rain_cancelled(slot))
                     texted += 1
                 self._waitlist.close_all(slot)
+        self.expire_swaps()
         return texted
 
     # ---- system events ----------------------------------------------------
@@ -189,8 +217,7 @@ class BookingService:
         self._sms.send(self._settings.coach_phone, text)
 
     def _client_name(self, phone: str) -> str:
-        client = next((c for c in self._repo.list_clients() if c.phone == phone), None)
-        return client.name if client and client.name else phone
+        return client_name(self._repo, phone)
 
     def _find_booking(self, phone: str, starts_at: datetime | None) -> Booking:
         upcoming = self.upcoming(phone)

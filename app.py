@@ -1,4 +1,4 @@
-"""Streamlit demo, laid out like a booking app: stats up top, then Text simulator, Calendar and Bookings tabs.
+"""Streamlit demo, laid out like a booking app: stats up top, then Text simulator, Calendar, Bookings and Swaps tabs.
 
 Run with: streamlit run app.py
 """
@@ -61,12 +61,17 @@ if "pay" in st.query_params:
         st.caption("Demo payment: no card is charged.")
     st.stop()
 
+app.booking.expire_swaps()  # no background job: also checked on every inbound text
+
 # ---- sidebar: demo controls ------------------------------------------------------------
 
 with st.sidebar:
     st.subheader("Demo controls")
     if st.button("Expire all holds now", help="Skip the 15 minute wait to demo a hold running out"):
         app.booking.expire_holds(as_of=datetime.now() + timedelta(days=365))
+        st.rerun()
+    if st.button("Expire all swap requests now", help="Skip the 24 hour wait to demo a swap request running out"):
+        app.booking.expire_swaps(as_of=datetime.now() + timedelta(days=365))
         st.rerun()
     if st.button("Reset demo data"):
         app.reset()
@@ -86,7 +91,7 @@ c2.metric("Awaiting payment", states.count("held"))
 c3.metric("Open slots", states.count("open"))
 c4.metric("On waitlists", sum(v.waiting for v in this_week))
 
-simulator_tab, calendar_tab, bookings_tab = st.tabs(["Text simulator", "Calendar", "Bookings"])
+simulator_tab, calendar_tab, bookings_tab, swaps_tab = st.tabs(["Text simulator", "Calendar", "Bookings", "Swaps"])
 
 # ---- calendar: one column per day, one card per slot -----------------------------------
 
@@ -110,6 +115,7 @@ with calendar_tab:
 def show_conversation(phone: str) -> None:
     """Re-reads the texts every 2 seconds, so texts sent by the system (a payment made in
     another tab, a coach alert, an expired hold) show up without switching senders."""
+    app.booking.expire_swaps()
     with st.container(height=520):
         conversation = app.repo.conversation(phone)
         if not conversation:
@@ -174,3 +180,23 @@ with bookings_tab:
         st.dataframe(rows, width="stretch", hide_index=True)
     else:
         st.info("Nothing matches those filters yet.")
+
+# ---- swaps: every swap request, newest first ---------------------------------------------
+
+with swaps_tab:
+    swap_rows = [
+        {
+            "Requested by": NAMES.get(s.requester, s.requester),
+            "Offers": templates.when(s.offered.starts_at),
+            "Asked": NAMES.get(s.holder, s.holder),
+            "For": templates.when(s.wanted.starts_at),
+            "Type": "Group" if s.wanted.is_group else "Private",
+            "Status": s.request.status.value.capitalize(),
+            "Answer by": templates.when(s.request.expires_at),
+        }
+        for s in reversed(app.booking.swap_history())
+    ]
+    if swap_rows:
+        st.dataframe(swap_rows, width="stretch", hide_index=True)
+    else:
+        st.info("No swap requests yet. As a client with a lesson, text to swap it for a time someone else has.")

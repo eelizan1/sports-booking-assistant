@@ -16,6 +16,7 @@ from .config import Settings
 from .router import MessageRouter
 from .services.booking import BookingService
 from .services.schedule import build_slots
+from .services.swaps import SwapService
 from .services.waitlist import WaitlistService
 
 
@@ -42,7 +43,8 @@ def build_app(settings: Settings) -> App:
     repo = SqlRepository(settings.database_url)
     sms = OutboxSms(repo)
     waitlist = WaitlistService(repo, repo, sms, settings)
-    booking = BookingService(repo, waitlist, sms, FakePayments(settings.app_url), settings)
+    swaps = SwapService(repo, waitlist, sms, settings)
+    booking = BookingService(repo, waitlist, swaps, sms, FakePayments(settings.app_url), settings)
     claude = anthropic.Anthropic()
     router = MessageRouter(
         BookingAgent(claude, settings.model, settings.effort, repo, booking, settings),

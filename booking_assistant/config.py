@@ -32,6 +32,8 @@ class Settings:
 
     hold_minutes: int = 15
     waitlist_max: int = 3
+    swap_expiry_hours: int = 24  # how long the other client has to answer a swap request
+    booking_threshold_hours: int = 24  # swaps close this long before either lesson starts
     days_ahead: int = 7
     private_hours: tuple[int, ...] = (8, 9, 10, 17)  # 1-on-1 lessons
     group_hours: tuple[int, ...] = (18,)  # groups of up to group_capacity
