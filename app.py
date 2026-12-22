@@ -39,37 +39,12 @@ def slot_views(start: date, end: date) -> list[SlotView]:
     ]
 
 
-# ---- payment link landing page ---------------------------------------------------
-
-if "pay" in st.query_params:
-    booking = app.repo.get_booking(int(st.query_params["pay"]))
-    _, middle, _ = st.columns([1, 2, 1])
-    with middle, st.container(border=True):
-        st.subheader("Confirm your lesson")
-        if booking:
-            slot = app.repo.get_slot(booking.slot_id)
-            st.write(f"**{templates.kind(slot).capitalize()}** · {templates.when(slot.starts_at)}")
-            st.caption(
-                f"{booking.party_size} player(s) · held until {booking.hold_expires_at:%I:%M %p}".replace(" 0", " ")
-            )
-        if st.button("Pay now", type="primary", width="stretch"):
-            result = app.booking.confirm_payment(int(st.query_params["pay"]))
-            if result == templates.PAYMENT_RECEIVED:
-                st.success(result)
-            else:
-                st.error(result)
-        st.caption("Demo payment: no card is charged.")
-    st.stop()
-
 app.booking.expire_swaps()  # no background job: also checked on every inbound text
 
 # ---- sidebar: demo controls ------------------------------------------------------------
 
 with st.sidebar:
     st.subheader("Demo controls")
-    if st.button("Expire all holds now", help="Skip the 15 minute wait to demo a hold running out"):
-        app.booking.expire_holds(as_of=datetime.now() + timedelta(days=365))
-        st.rerun()
     if st.button("Expire all swap requests now", help="Skip the 24 hour wait to demo a swap request running out"):
         app.booking.expire_swaps(as_of=datetime.now() + timedelta(days=365))
         st.rerun()
@@ -85,11 +60,10 @@ st.markdown('<div class="subtitle">Tennis and pickleball lessons, booked by text
 today = date.today()
 this_week = slot_views(today, week_of(today)[-1])
 states = [v.state for v in this_week]
-c1, c2, c3, c4 = st.columns(4)
+c1, c2, c3 = st.columns(3)
 c1.metric("Booked this week", states.count("booked") + states.count("full"))
-c2.metric("Awaiting payment", states.count("held"))
-c3.metric("Open slots", states.count("open"))
-c4.metric("On waitlists", sum(v.waiting for v in this_week))
+c2.metric("Open slots", states.count("open"))
+c3.metric("On waitlists", sum(v.waiting for v in this_week))
 
 simulator_tab, calendar_tab, bookings_tab, swaps_tab = st.tabs(["Text simulator", "Calendar", "Bookings", "Swaps"])
 
@@ -113,8 +87,8 @@ with calendar_tab:
 
 @st.fragment(run_every="2s")
 def show_conversation(phone: str) -> None:
-    """Re-reads the texts every 2 seconds, so texts sent by the system (a payment made in
-    another tab, a coach alert, an expired hold) show up without switching senders."""
+    """Re-reads the texts every 2 seconds, so texts sent by the system (a coach alert, a
+    waitlist offer, an expired swap request) show up without switching senders."""
     app.booking.expire_swaps()
     with st.container(height=520):
         conversation = app.repo.conversation(phone)
@@ -161,16 +135,14 @@ with simulator_tab:
 # ---- bookings: every slot in the next two weeks, filterable by status --------------------
 
 with bookings_tab:
-    shown = st.multiselect(
-        "Status", list(STATES), default=["held", "booked", "full", "cancelled"], format_func=STATES.get
-    )
+    shown = st.multiselect("Status", list(STATES), default=["booked", "full", "cancelled"], format_func=STATES.get)
     rows = [
         {
             "When": templates.when(v.slot.starts_at),
             "Type": "Group" if v.slot.is_group else "Private",
             "Status": STATES[v.state],
             "Seats": f"{v.seats_taken}/{v.slot.capacity}",
-            "Clients": ", ".join(f"{NAMES.get(b.phone, b.phone)} ({b.status.value})" for b in v.bookings),
+            "Clients": ", ".join(NAMES.get(b.phone, b.phone) for b in v.bookings),
             "Waitlist": v.waiting,
         }
         for v in slot_views(today, today + timedelta(days=13))

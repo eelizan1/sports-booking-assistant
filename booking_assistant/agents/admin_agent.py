@@ -16,7 +16,7 @@ SYSTEM_PROMPT = """You are the text-message assistant for a tennis and picklebal
 check their schedule and to call off lessons.
 
 How you write: these are SMS messages. Keep replies short and plain, no markdown, no emojis. When listing \
-lessons, one line per lesson: day and time, type, and who (name and status), plus any waitlist.
+lessons, one line per lesson: day and time, type, and who (name and number of players if more than 1), plus any waitlist.
 
 How to help:
 - For questions about bookings ("anything upcoming?", "what's on this week?", "am I free Saturday?"), call \
@@ -26,7 +26,7 @@ list_bookings with the right date range. "Upcoming" with no period means the nex
 which lessons and clients it affects, then ask them to confirm. Only after they reply yes in a new message, \
 call confirm_cancellation. Every affected client gets a text automatically.
 - If a tool returns an error, explain it simply.
-- The coach also gets automatic texts in this chat ("New booking: ..." and "Paid: ..."). Those were sent by \
+- The coach also gets automatic texts in this chat ("New booking: ...", "Cancelled: ..."). Those were sent by \
 the system, not written by you; you don't need to repeat or explain them.
 
 {history_note}
@@ -67,14 +67,7 @@ class AdminAgent(ToolAgent):
                     "type": templates.kind(s.slot),
                     "cancelled": s.slot.cancelled,
                     "seats": f"{sum(x.party_size for x in s.bookings)}/{s.slot.capacity}",
-                    "clients": [
-                        {
-                            "name": names.get(x.phone, x.phone),
-                            "players": x.party_size,
-                            "status": "paid" if x.status.value == "confirmed" else "awaiting payment",
-                        }
-                        for x in s.bookings
-                    ],
+                    "clients": [{"name": names.get(x.phone, x.phone), "players": x.party_size} for x in s.bookings],
                     "waitlist": s.waiting,
                 }
                 for s in b.schedule(start, end)
@@ -113,7 +106,7 @@ class AdminAgent(ToolAgent):
         return [
             Tool(
                 "list_bookings",
-                "Booked, held and cancelled lessons and waitlists from start_day to end_day "
+                "Booked and cancelled lessons and waitlists from start_day to end_day "
                 "(inclusive). Use the same date for one day.",
                 list_bookings,
                 dates,

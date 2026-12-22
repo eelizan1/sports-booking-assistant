@@ -19,7 +19,6 @@ class Settings:
     database_url: str = _env("DATABASE_URL", f"sqlite:///{ROOT / 'booking.db'}")
     model: str = _env("BOOKING_MODEL", "claude-opus-5-5")
     effort: str = _env("BOOKING_EFFORT", "medium")
-    app_url: str = _env("APP_URL", "http://localhost:8501")
     coach_phone: str = _env("COACH_PHONE", "+15550000000")
 
     # Clients loaded into a fresh demo database. New numbers that text in become clients too.
@@ -30,7 +29,6 @@ class Settings:
         ("Dan", "+15550000004"),
     )
 
-    hold_minutes: int = 15
     waitlist_max: int = 3
     swap_expiry_hours: int = 24  # how long the other client has to answer a swap request
     booking_threshold_hours: int = 24  # swaps close this long before either lesson starts

@@ -1,6 +1,6 @@
-"""Booking rules: holds, payment, cancel, reschedule, rain cancel, hold expiry. Swap rules are in swaps.py.
+"""Booking rules: book, cancel, reschedule, rain cancel. Swap rules are in swaps.py.
 
-The agents call these through tools. Code decides every slot, seat, hold and payment;
+The agents call these through tools. Code decides every slot, seat and waitlist spot;
 a RuleError explains why something isn't allowed, and the agent relays it.
 """
 
@@ -14,7 +14,7 @@ from .. import templates
 from ..config import Settings
 from ..errors import RuleError
 from ..models import Booking, BookingStatus, Slot, WaitlistStatus
-from ..ports import PaymentProvider, Repository, SmsSender
+from ..ports import Repository, SmsSender
 from .clients import client_name
 from .swaps import SwapDetails, SwapService
 from .waitlist import WaitlistService
@@ -22,10 +22,8 @@ from .waitlist import WaitlistService
 
 @dataclass
 class BookResult:
-    status: str  # "held" (pay to confirm) or "waitlisted"
+    status: str  # "confirmed" or "waitlisted"
     slot: Slot
-    payment_link: str | None = None
-    hold_minutes: int | None = None
 
 
 @dataclass
@@ -42,7 +40,6 @@ class BookingService:
         waitlist: WaitlistService,
         swaps: SwapService,
         sms: SmsSender,
-        payments: PaymentProvider,
         settings: Settings,
         clock: Callable[[], datetime] = datetime.now,
     ):
@@ -50,7 +47,6 @@ class BookingService:
         self._waitlist = waitlist
         self._swaps = swaps
         self._sms = sms
-        self._payments = payments
         self._settings = settings
         self._clock = clock
 
@@ -86,9 +82,9 @@ class BookingService:
         if party_size > slot.capacity:
             raise RuleError(f"{templates.when(slot.starts_at)} is a {templates.kind(slot)} for up to {slot.capacity}.")
         if any(b.slot_id == slot.id for b, _ in self.upcoming(phone)):
-            raise RuleError(f"This client already has {templates.when(slot.starts_at)} booked or held.")
-        if self._has_room(slot, party_size):
-            return self._hold(slot, phone, party_size)
+            raise RuleError(f"This client already has {templates.when(slot.starts_at)} booked.")
+        if self._confirm(slot, phone, party_size):
+            return BookResult("confirmed", slot)
         if self._waitlist.join(slot, phone, party_size):
             return BookResult("waitlisted", slot)
         raise RuleError(f"{templates.when(slot.starts_at)} and its waitlist are full.")
@@ -102,10 +98,9 @@ class BookingService:
             raise RuleError(
                 f"{templates.when(new_slot.starts_at)} is a {templates.kind(new_slot)} for up to {new_slot.capacity}."
             )
-        if not self._has_room(new_slot, booking.party_size):
-            raise RuleError(f"{templates.when(new_slot.starts_at)} is full.")
         old_slot = self._repo.get_slot(booking.slot_id)
-        self._repo.move_booking(booking.id, new_slot.id)
+        if not self._repo.move_booking(booking.id, new_slot.id):
+            raise RuleError(f"{templates.when(new_slot.starts_at)} is full.")
         self._notify_coach(templates.coach_rescheduled(self._client_name(phone), old_slot, new_slot))
         self._waitlist.offer_freed_seats(old_slot)
         self.expire_swaps()  # an open swap request for the moved lesson can't happen anymore
@@ -126,9 +121,9 @@ class BookingService:
             raise RuleError("There is no open waitlist spot offered to this client right now.")
         self._repo.set_entry_status(entry.id, WaitlistStatus.CLOSED)
         slot = self._repo.get_slot(entry.slot_id)
-        if slot.cancelled or not self._has_room(slot, entry.party_size):
+        if not self._confirm(slot, phone, entry.party_size):
             raise RuleError(f"The spot for {templates.when(slot.starts_at)} was already taken.")
-        return self._hold(slot, phone, entry.party_size)
+        return BookResult("confirmed", slot)
 
     # ---- swaps ------------------------------------------------------------
 
@@ -166,31 +161,6 @@ class BookingService:
         self.expire_swaps()
         return texted
 
-    # ---- system events ----------------------------------------------------
-
-    def confirm_payment(self, booking_id: int) -> str:
-        """Called when the client pays through the link (a webhook in production)."""
-        self.expire_holds()
-        booking = self._repo.get_booking(booking_id)
-        if booking is None or booking.status == BookingStatus.EXPIRED:
-            return templates.HOLD_EXPIRED if booking else templates.PAYMENT_NOT_FOUND
-        if booking.status != BookingStatus.HELD:
-            return templates.PAYMENT_NOT_FOUND
-        self._repo.set_booking_status(booking.id, BookingStatus.CONFIRMED)
-        slot = self._repo.get_slot(booking.slot_id)
-        self._sms.send(booking.phone, templates.confirmed(slot))
-        self._notify_coach(templates.coach_paid(self._client_name(booking.phone), slot))
-        return templates.PAYMENT_RECEIVED
-
-    def expire_holds(self, as_of: datetime | None = None) -> None:
-        """Release unpaid holds. Runs before every message, so no background job is needed."""
-        for booking in self._repo.expired_holds(as_of or self._clock()):
-            self._repo.set_booking_status(booking.id, BookingStatus.EXPIRED)
-            slot = self._repo.get_slot(booking.slot_id)
-            self._sms.send(booking.phone, templates.hold_expired(slot))
-            self._notify_coach(templates.coach_hold_expired(self._client_name(booking.phone), slot))
-            self._waitlist.offer_freed_seats(slot)
-
     # ---- helpers ----------------------------------------------------------
 
     def _slots_between(self, start: date, end: date) -> list[Slot]:
@@ -207,11 +177,12 @@ class BookingService:
     def _has_room(self, slot: Slot, party_size: int) -> bool:
         return self._repo.seats_taken(slot.id) + party_size <= slot.capacity
 
-    def _hold(self, slot: Slot, phone: str, party_size: int) -> BookResult:
-        minutes = self._settings.hold_minutes
-        booking = self._repo.add_booking(slot.id, phone, party_size, self._clock() + timedelta(minutes=minutes))
-        self._notify_coach(templates.coach_new_hold(self._client_name(phone), slot, party_size, minutes))
-        return BookResult("held", slot, self._payments.create_link(booking), minutes)
+    def _confirm(self, slot: Slot, phone: str, party_size: int) -> bool:
+        """Book the seats and text the coach. False if the seats are gone."""
+        if self._repo.add_booking(slot.id, phone, party_size) is None:
+            return False
+        self._notify_coach(templates.coach_new_booking(self._client_name(phone), slot, party_size))
+        return True
 
     def _notify_coach(self, text: str) -> None:
         self._sms.send(self._settings.coach_phone, text)

@@ -9,9 +9,7 @@ from typing import Literal
 
 
 class BookingStatus(str, Enum):
-    HELD = "held"
     CONFIRMED = "confirmed"
-    EXPIRED = "expired"
     CANCELLED = "cancelled"
 
 
@@ -53,7 +51,6 @@ class Booking:
     phone: str
     party_size: int
     status: BookingStatus
-    hold_expires_at: datetime | None = None
 
 
 @dataclass

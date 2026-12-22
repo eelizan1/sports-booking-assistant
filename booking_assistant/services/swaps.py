@@ -18,8 +18,6 @@ from ..ports import Repository, SmsSender
 from .clients import client_name
 from .waitlist import WaitlistService
 
-ACTIVE = (BookingStatus.HELD, BookingStatus.CONFIRMED)
-
 
 @dataclass
 class SwapDetails:
@@ -87,7 +85,7 @@ class SwapService:
         return details
 
     def expire(self, as_of: datetime | None = None) -> None:
-        """Close requests that ran out of time or can no longer happen. Lazy, like payment holds."""
+        """Close requests that ran out of time or can no longer happen. Runs on every inbound text."""
         now = as_of or self._clock()
         for swap in self._repo.list_swaps(SwapStatus.PENDING):
             if swap.expires_at > now and self._still_possible(swap):
@@ -147,8 +145,7 @@ class SwapService:
         offered = self._repo.get_booking(swap.offered_booking_id)
         wanted = self._repo.get_booking(swap.wanted_booking_id)
         return (
-            offered.status in ACTIVE
-            and wanted.status in ACTIVE
+            offered.status == wanted.status == BookingStatus.CONFIRMED
             and (offered.slot_id, wanted.slot_id) == (swap.offered_slot_id, swap.wanted_slot_id)
             and self._fits(offered, wanted)
         )
