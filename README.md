@@ -34,6 +34,8 @@ coach's dashboard.
 
 - **Natural conversations.** Two Claude agents with tools: a booking agent for clients and an admin agent
   for the coach. "Can I get a lesson this Friday?" or "anything upcoming?" work without fixed commands.
+- **Helps clients find a time.** A client who asks to book without a date is asked if they have one in mind. If
+  not, the assistant offers the rest of this week, and any other week they ask for, up to 4 weeks ahead.
 - **Rules live in code.** The agents decide what to say. `BookingService` decides every slot, seat
   and waitlist spot. When a rule says no, the reason goes back to the agent so it can explain.
 - **Private lessons and groups.** 1-on-1 lessons and group sessions for up to 4 players, with a waitlist.
@@ -60,7 +62,7 @@ cp .env.example .env        # then add your ANTHROPIC_API_KEY
 streamlit run app.py
 ```
 
-On first start the app creates `booking.db` (SQLite), the coach's open slots for the next 7 days and
+On first start the app creates `booking.db` (SQLite), the coach's open slots for the next 4 weeks and
 four demo clients. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
 
 ## Configuration
@@ -73,7 +75,8 @@ four demo clients. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
 | `DATABASE_URL` | SQLite file `booking.db` | Any SQLAlchemy URL, for example `postgresql://localhost/booking` |
 | `COACH_PHONE` | `+15550000000` | Texts from this number go to the admin agent |
 
-Coach hours, group size, waitlist size, swap expiry and the booking threshold are in `booking_assistant/config.py`.
+Coach hours, how far ahead clients can book, group size, waitlist size, swap expiry and the booking threshold are in
+`booking_assistant/config.py`.
 
 ## Demo script
 
@@ -81,15 +84,16 @@ Open the **Text simulator** tab, choose who is texting, and type the way a real 
 
 1. **Book.** As Alice: "I want to book a session this Friday". Pick a time, then say yes when the assistant
    repeats the details. The coach gets a "New booking" text right then.
-2. **Waitlist.** As Bob, ask for the same time (he is waitlisted). As Alice: "cancel my lesson". Bob is
+2. **Book without a date.** As Dan: "I'd like to book a lesson". The assistant asks for a date and time in mind. Reply "not really" to get this week's open times, then "what about next week?" for the week after.
+3. **Waitlist.** As Bob, ask for Alice's time (he is waitlisted). As Alice: "cancel my lesson". Bob is
    offered the spot. As Bob: "yes".
-3. **Reschedule.** As Bob: "can we move it to Sunday at 10?"
-4. **Swap.** Book a private lesson as Cara and another as Dan, both at least two days out. As Cara: "can I swap
+4. **Reschedule.** As Bob: "can we move it to Sunday at 10?"
+5. **Swap.** Book a private lesson as Cara and another as Dan, both at least two days out. As Cara: "can I swap
    with whoever has" Dan's time. As Dan: "yes". Both are texted, and so is the coach. The **Swaps** tab lists
    every request, and **Expire all swap requests now** in the sidebar demos the expiry.
-5. **Coach schedule.** As the coach: "any upcoming bookings?"
-6. **Rain cancel.** As the coach: "rain cancel Saturday", then "yes".
-7. **New client.** Choose "New client number" and text from any number. The agent asks for a name before
+6. **Coach schedule.** As the coach: "any upcoming bookings?"
+7. **Rain cancel.** As the coach: "rain cancel Saturday", then "yes".
+8. **New client.** Choose "New client number" and text from any number. The agent asks for a name before
    booking.
 
 The chat refreshes every 2 seconds, so texts sent by the system (coach alerts, waitlist offers) appear on

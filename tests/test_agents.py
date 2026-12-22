@@ -1,8 +1,10 @@
 """The agents and router, driven by a scripted fake Claude (no API calls)."""
 
 import json
+from datetime import date, datetime
 
 from booking_assistant.agents.admin_agent import AdminAgent
+from booking_assistant.agents.base import date_context
 from booking_assistant.agents.booking_agent import BookingAgent
 from booking_assistant.router import MessageRouter
 from tests.conftest import ALICE, COACH
@@ -14,7 +16,7 @@ def make_router(fake, repo, booking, settings, clock):
         repo.set_client_name(phone, name)
     return MessageRouter(
         BookingAgent(fake, "claude-opus-5-5", "medium", repo, booking, settings),
-        AdminAgent(fake, "claude-opus-5-5", "medium", repo, booking),
+        AdminAgent(fake, "claude-opus-5-5", "medium", repo, booking, settings),
         booking,
         FakeSms(repo),
         repo,
@@ -47,6 +49,47 @@ def test_client_asks_for_friday_and_books(repo, booking, settings, clock):
     router.handle(ALICE, "yes")
     assert json.loads(fake.tool_results[1]["content"])["status"] == "confirmed"
     assert repo.conversation(COACH)[-1].body.startswith("New booking: Alice")
+
+
+def test_no_date_asks_first_then_offers_this_week_then_the_week_asked_for(repo, booking, settings, clock):
+    fake = FakeClaude(
+        [text("Happy to! Do you have a date and time in mind?")],
+        [tool("find_open_times", start_day="2026-12-17", end_day="2026-12-20")],
+        [text("Here's what's open this week.")],
+        [tool("find_open_times", start_day="2026-12-21", end_day="2026-12-27")],
+        [text("Here's next week.")],
+    )
+    router = make_router(fake, repo, booking, settings, clock)
+
+    router.handle(ALICE, "i want to book a lesson")
+    assert "mentions no day or period, ask if they have a date and time in mind" in fake.calls[0]["system"]
+
+    def offered_days(result):
+        return sorted({t["day"] for t in json.loads(result["content"])["open_times"]})
+
+    router.handle(ALICE, "not really")
+    assert offered_days(fake.tool_results[0]) == [f"2026-12-{d}" for d in range(17, 21)]
+
+    router.handle(ALICE, "what about next week?")
+    assert offered_days(fake.tool_results[1]) == [f"2026-12-{d}" for d in range(21, 28)]
+
+
+def test_dates_are_grouped_by_week():
+    this_week, next_week, *later = date_context(datetime(2026, 12, 17, 7), 28).splitlines()[1:]
+    assert this_week.startswith("- This week: 2026-12-17 Thursday") and this_week.endswith("2026-12-20 Sunday")
+    assert next_week.startswith("- Next week: 2026-12-21 Monday") and next_week.endswith("2026-12-27 Sunday")
+    assert later[0].startswith("- Week of 2026-12-28: 2026-12-28 Monday")
+    assert later[-1].endswith("2027-01-13 Wednesday")
+
+    # On a Sunday only today is left of this week.
+    assert date_context(datetime(2026, 12, 20, 7), 28).splitlines()[1] == "- This week: 2026-12-20 Sunday"
+
+
+def test_every_date_the_agent_sees_has_slots(booking, settings, clock):
+    last_day = date(2027, 1, 13)
+    assert f"{last_day}" in date_context(clock(), settings.days_ahead)
+    assert booking.open_slots(last_day, last_day)
+    assert not booking.open_slots(date(2027, 1, 14), date(2027, 1, 31))
 
 
 def test_rule_errors_go_back_to_claude(repo, booking, settings, clock):
