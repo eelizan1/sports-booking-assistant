@@ -177,8 +177,7 @@ def test_swap_by_text(repo, booking, settings, clock, pair):
     fake = FakeClaude(
         [tool("request_swap", wanted_day="2026-12-20", wanted_start_time="10:00")],
         [text("Asked! Your Saturday lesson stays booked meanwhile.")],
-        [tool("respond_to_swap", accept=True)],
-        [text("Done, see you Saturday.")],
+        [tool("respond_to_swap", accept=True, more_to_answer=False)],
     )
     router = make_router(fake, repo, booking, settings, clock)
     router.handle(ALICE, "can I swap with whoever has sunday 10?")
@@ -187,6 +186,25 @@ def test_swap_by_text(repo, booking, settings, clock, pair):
     assert not any(r.get("is_error") for r in fake.tool_results)
     assert "Bob" not in fake.tool_results[0]["content"]  # clients aren't told who the other client is
     assert lessons(booking, ALICE) == [SUN_10] and lessons(booking, BOB) == [SAT_9]
+    # The automatic text is Bob's only answer, with no second Claude call.
+    answer, confirmation = repo.conversation(BOB)[-2:]
+    assert answer.body == "yes" and confirmation.body.startswith("Swap confirmed")
+    assert len(fake.calls) == 3
+
+
+@pytest.mark.parametrize(
+    "accept, reply", [(True, "Yes, Friday at 5 is open too."), (False, "No problem, you keep your lesson.")]
+)
+def test_agent_still_replies_when_the_confirmation_is_not_enough(repo, booking, settings, clock, pair, accept, reply):
+    booking.request_swap(ALICE, SUN_10)
+    fake = FakeClaude([tool("respond_to_swap", accept=accept, more_to_answer=accept)], [text(reply)])
+    assert make_router(fake, repo, booking, settings, clock).handle(BOB, "my answer") == reply
+    assert last_text(repo, BOB) == reply
+
+
+def test_a_failed_yes_still_gets_a_reply(repo, booking, settings, clock, pair):
+    fake = FakeClaude([tool("respond_to_swap", accept=True, more_to_answer=False)], [text("That request has closed.")])
+    assert make_router(fake, repo, booking, settings, clock).handle(BOB, "yes") == "That request has closed."
 
 
 def test_any_inbound_text_expires_old_requests(repo, booking, settings, clock, pair):

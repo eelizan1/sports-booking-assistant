@@ -38,6 +38,7 @@ class MessageRouter:
         self._clock = clock
 
     def handle(self, phone: str, text: str) -> str:
+        """Answer one text. Returns the reply, or "" when an automatic text already answered it."""
         started = perf_counter()
         phone = normalize_phone(phone)
         if phone != self._coach_phone:
@@ -49,10 +50,11 @@ class MessageRouter:
             result = agent.reply(phone, self._clock())
         except AgentUnavailable:
             result = None
-        if result is None or not result.text:
+        if result is None or not (result.text or result.already_answered):
             self._sms.send(phone, templates.AGENT_DOWN)
             return templates.AGENT_DOWN
-        self._sms.send(phone, result.text, author="agent", tools_used="; ".join(result.tools_used) or None)
+        if result.text:
+            self._sms.send(phone, result.text, author="agent", tools_used="; ".join(result.tools_used) or None)
         total = perf_counter() - started
         timing_log.info(
             "Answered in %.1fs: %.1fs in %d Claude calls, %.1fs in the database and app",

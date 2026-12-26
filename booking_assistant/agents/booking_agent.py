@@ -13,7 +13,7 @@ from ..models import Slot
 from ..ports import Repository
 from ..services.booking import BookingService, BookResult, TakenSlot
 from ..services.swaps import SwapDetails
-from .base import DAY, HISTORY_NOTE, TIME, Tool, ToolAgent, date_context, parse_day, parse_start
+from .base import DAY, HISTORY_NOTE, TIME, NoReplyNeeded, Tool, ToolAgent, date_context, parse_day, parse_start
 
 SYSTEM_PROMPT = """You are the text-message booking assistant for a tennis and pickleball coach. Clients text \
 this number to book, reschedule, swap or cancel lessons.
@@ -61,7 +61,8 @@ find_open_times shows it in swap_for. Call request_swap only when they clearly w
 other client right away. Then say their own lesson stays booked while they wait for the answer.
 - When this client received a swap request, call respond_to_swap with their yes or no. If they just say yes and \
 both a waitlist offer and a swap request are open, ask which one they mean. After an accepted swap both clients \
-get a confirmation text automatically, so keep your reply to a few words.
+get a confirmation text automatically. If their text also asked something else, set more_to_answer and answer only \
+that, without repeating the swap.
 - You can't withdraw a swap request once it is sent. Never share who the other client is.
 - If a tool returns an error, explain it simply and offer what the error suggests.
 - For anything you can't do (prices you don't know, special requests), say the coach will text them back.
@@ -185,11 +186,14 @@ class BookingAgent(ToolAgent):
             swap = b.request_swap(phone, parse_start(wanted_day, wanted_start_time), own)
             return {"status": "waiting for the other client"} | swap_view(swap, phone)
 
-        def respond_to_swap(accept: bool, own_day: str | None = None, own_start_time: str | None = None) -> dict:
+        def respond_to_swap(
+            accept: bool, more_to_answer: bool, own_day: str | None = None, own_start_time: str | None = None
+        ) -> dict | NoReplyNeeded:
             own = parse_start(own_day, own_start_time) if own_day and own_start_time else None
             swap = b.respond_to_swap(phone, accept, own)
             if accept:
-                return {"status": "swapped", "new_lesson": slot_view(swap.offered)}
+                swapped = {"status": "swapped", "new_lesson": slot_view(swap.offered)}
+                return swapped if more_to_answer else NoReplyNeeded(swapped)
             return {"status": "declined", "kept_lesson": slot_view(swap.wanted)}
 
         party = {"type": "integer", "minimum": 1, "description": "Number of players, 1 if not stated"}
@@ -251,7 +255,15 @@ class BookingAgent(ToolAgent):
                 "Accept or decline a swap request this client received. Accepting swaps the lessons right away. Give "
                 "this client's own day and time when they received more than one request.",
                 respond_to_swap,
-                {"accept": {"type": "boolean"}, "own_day": DAY, "own_start_time": TIME},
-                ["accept"],
+                {
+                    "accept": {"type": "boolean"},
+                    "more_to_answer": {
+                        "type": "boolean",
+                        "description": "True only if their text also asks for something besides answering the swap.",
+                    },
+                    "own_day": DAY,
+                    "own_start_time": TIME,
+                },
+                ["accept", "more_to_answer"],
             ),
         ]

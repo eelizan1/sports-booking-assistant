@@ -56,6 +56,13 @@ class Tool:
         }
 
 
+@dataclass
+class NoReplyNeeded:
+    """What a tool returns when code already texted the person all they need, so the agent shouldn't text them too."""
+
+    result: dict
+
+
 DAY = {"type": "string", "description": "Date as YYYY-MM-DD"}
 TIME = {"type": "string", "description": "Start time as 24h HH:MM"}
 
@@ -140,6 +147,7 @@ class AgentReply:
     tools_used: list[str] = field(default_factory=list)
     claude_calls: int = 0
     claude_seconds: float = 0.0
+    already_answered: bool = False  # code sent the person's answer, so the empty text is on purpose
 
 
 def describe_call(name: str, args: dict | None) -> str:
@@ -197,22 +205,31 @@ class ToolAgent(ABC):
                 reply = "\n".join(b.text for b in response.content if b.type == "text")
                 return AgentReply(without_notes(reply), used, call, claude_seconds)
 
-            results = []
+            results, silent = [], []
             for block in (b for b in response.content if b.type == "tool_use"):
-                results.append(self._call(by_name, block))
+                result, no_reply_needed = self._call(by_name, block)
+                results.append(result)
+                silent.append(no_reply_needed)
                 used.append(describe_call(block.name, block.input) + (" failed" if results[-1].get("is_error") else ""))
+            if all(silent):
+                return AgentReply("", used, call, claude_seconds, already_answered=True)
             messages.append({"role": "user", "content": results})
         raise AgentUnavailable("The agent used too many steps without answering.")
 
     @staticmethod
-    def _call(by_name: dict[str, Tool], block) -> dict:
+    def _call(by_name: dict[str, Tool], block) -> tuple[dict, bool]:
+        """The tool's result for Claude, and whether it makes a reply unnecessary."""
+        no_reply_needed = False
         result = {"type": "tool_result", "tool_use_id": block.id}
         try:
             tool = by_name.get(block.name)
             if tool is None:
                 raise RuleError(f"Unknown tool {block.name}.")
-            result["content"] = json.dumps(tool.handler(**(block.input or {})), default=str)
+            output = tool.handler(**(block.input or {}))
+            if isinstance(output, NoReplyNeeded):
+                output, no_reply_needed = output.result, True
+            result["content"] = json.dumps(output, default=str)
         except (RuleError, TypeError) as exc:  # a rule said no, or the model sent bad arguments
             result |= {"content": str(exc), "is_error": True}
         log.info("tool %s(%s) -> %s", block.name, block.input, result["content"][:300])
-        return result
+        return result, no_reply_needed
