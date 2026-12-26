@@ -63,6 +63,8 @@ def shown(client, starts_at) -> dict:
     [
         ("GET", "/api/dashboard"),
         ("GET", f"/api/conversations/{ALICE}"),
+        ("GET", "/api/settings"),
+        ("POST", "/api/settings"),
         ("POST", "/api/test/text"),
         ("POST", "/api/test/expire-swaps"),
         ("POST", "/api/test/reset"),
@@ -144,10 +146,11 @@ def test_swaps_are_listed_and_can_be_expired(signed_in):
 
 
 def test_new_days_get_open_slots_while_the_server_keeps_running(signed_in, monkeypatch):
+    today = Settings().now()
+    monkeypatch.setattr(Settings, "now", lambda self: today)
     client = signed_in()
-    tomorrow = client.booking_app.settings.now() + timedelta(days=1)
     before = client.get("/api/dashboard").json()["slots"][-1]["starts_at"]
-    monkeypatch.setattr(Settings, "now", lambda self: tomorrow)
+    today += timedelta(days=1)  # the clock above reads this variable
     after = client.get("/api/dashboard").json()["slots"][-1]["starts_at"]
     assert datetime.fromisoformat(after) - datetime.fromisoformat(before) == timedelta(days=1)
 
@@ -188,3 +191,28 @@ def test_without_test_tools_there_is_no_simulator_and_no_demo_data(signed_in):
     assert client.get("/api/session").json() == {"signed_in": True, "test_tools": False}
     assert client.post("/api/test/text", json={"phone": NEW, "text": "hi"}).status_code == 404
     assert client.get("/api/dashboard").json()["clients"] == []
+
+
+# ---- the coach's settings ----------------------------------------------------------
+
+
+def test_coach_changes_the_settings(signed_in):
+    client = signed_in()
+    at = free_slot()
+    client.booking_app.booking.book(ALICE, at, 1)
+    settings = client.get("/api/settings").json()
+    assert [t["name"] for t in settings["lesson_types"]] == ["Private lesson", "Group lesson"]
+
+    settings |= {"weekly_times": [], "days_ahead": 1}
+    assert client.post("/api/settings", json=settings).json() == settings == client.get("/api/settings").json()
+    data = client.get("/api/dashboard").json()
+    upcoming = [s for s in data["slots"] if s["starts_at"] > data["now"]]
+    assert [(s["starts_at"], s["off_schedule"]) for s in upcoming] == [(at.isoformat(), True)]
+    assert upcoming[0]["lesson_type"] == "Private lesson" and data["days_ahead"] == 1
+
+
+def test_bad_settings_change_nothing(signed_in):
+    client = signed_in()
+    before = client.get("/api/settings").json()
+    response = client.post("/api/settings", json=before | {"lesson_types": []})
+    assert response.status_code == 400 and client.get("/api/settings").json() == before

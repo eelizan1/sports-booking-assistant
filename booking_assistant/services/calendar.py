@@ -36,14 +36,18 @@ class CalendarService:
         self._repo = repo
 
     def views(self, start: date, end: date) -> list[SlotView]:
-        """Every slot from start to end (inclusive), with a fixed number of queries however many slots there are."""
+        """Every slot from start to end (inclusive), except empty ones the coach took out of the schedule.
+
+        Uses a fixed number of queries however many slots there are.
+        """
         first = datetime.combine(start, datetime.min.time())
         slots = self._repo.list_slots(first, first + timedelta(days=(end - start).days + 1))
         ids = [s.id for s in slots]
         bookings = self._repo.active_bookings_by_slot(ids)
         waiting = self._repo.waiting_counts(ids)
         cancelled = self._repo.cancelled_counts(ids)
-        return [SlotView(s, bookings.get(s.id, []), waiting.get(s.id, 0), cancelled.get(s.id, 0)) for s in slots]
+        views = [SlotView(s, bookings.get(s.id, []), waiting.get(s.id, 0), cancelled.get(s.id, 0)) for s in slots]
+        return [v for v in views if v.bookings or not v.slot.off_schedule]
 
 
 def week_of(day: date) -> list[date]:

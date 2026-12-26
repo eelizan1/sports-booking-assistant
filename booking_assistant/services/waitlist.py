@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from .. import templates
-from ..config import Settings
+from ..coach_settings import CoachSettings
 from ..models import Slot, WaitlistStatus
 from ..ports import BookingRepository, SmsSender, WaitlistRepository
 
 
 class WaitlistService:
-    def __init__(self, waitlist: WaitlistRepository, bookings: BookingRepository, sms: SmsSender, settings: Settings):
+    def __init__(
+        self,
+        waitlist: WaitlistRepository,
+        bookings: BookingRepository,
+        sms: SmsSender,
+        coach_settings: Callable[[], CoachSettings],
+    ):
         self._waitlist = waitlist
         self._bookings = bookings
         self._sms = sms
-        self._settings = settings
+        self._coach_settings = coach_settings
 
     def join(self, slot: Slot, phone: str, party_size: int) -> bool:
-        if len(self._waitlist.waiting_entries(slot.id)) >= self._settings.waitlist_max:
+        if len(self._waitlist.waiting_entries(slot.id)) >= self._coach_settings().waitlist_max:
             return False
         self._waitlist.add_entry(slot.id, phone, party_size)
         return True
@@ -28,7 +36,7 @@ class WaitlistService:
 
     def offer_freed_seats(self, slot: Slot) -> None:
         """Text waiting clients, first come first served, while their party still fits."""
-        if slot.cancelled:
+        if not slot.on_offer:
             return
         free = slot.capacity - self._bookings.seats_taken(slot.id)
         for entry in self._waitlist.waiting_entries(slot.id):

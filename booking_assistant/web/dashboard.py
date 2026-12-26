@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from ..bootstrap import App
+from ..coach_settings import MAX_DAYS_AHEAD, CoachSettings
 from ..services.calendar import week_of
 from . import auth
 from .schemas import (
@@ -49,16 +50,17 @@ def dashboard_data(booking_app: App) -> DashboardOut:
         return PersonOut(phone=phone, name=names.get(phone))
 
     first = week_of(now.date())[0] - timedelta(weeks=HISTORY_WEEKS)
-    last = now.date() + timedelta(days=settings.days_ahead - 1)
+    last = now.date() + timedelta(days=MAX_DAYS_AHEAD)  # also lessons booked before the coach lowered days_ahead
     return DashboardOut(
         now=now,
-        days_ahead=settings.days_ahead,
+        days_ahead=booking_app.schedule.settings().days_ahead,
         coach_phone=settings.coach_phone,
         clients=[person(c.phone) for c in clients],
         slots=[
             SlotOut(
                 id=v.slot.id,
                 starts_at=v.slot.starts_at,
+                lesson_type=v.slot.type_name,
                 group=v.slot.is_group,
                 capacity=v.slot.capacity,
                 seats_taken=v.seats_taken,
@@ -68,6 +70,7 @@ def dashboard_data(booking_app: App) -> DashboardOut:
                 ],
                 waiting=v.waiting,
                 cancellations=v.cancellations,
+                off_schedule=v.slot.off_schedule,
             )
             for v in booking_app.calendar.views(first, last)
         ],
@@ -78,7 +81,7 @@ def dashboard_data(booking_app: App) -> DashboardOut:
                 holder=person(s.holder),
                 offered_at=s.offered.starts_at,
                 wanted_at=s.wanted.starts_at,
-                group=s.wanted.is_group,
+                lesson_type=s.wanted.type_name,
                 status=s.request.status.value,
                 expires_at=s.request.expires_at,
             )
@@ -169,6 +172,18 @@ def add_dashboard(server: FastAPI, booking_app: App) -> None:
             )
             for m in booking_app.repo.conversation(phone)
         ]
+
+    # ---- the coach's settings ------------------------------------------------
+
+    @private.get("/settings")
+    def coach_settings() -> CoachSettings:
+        return booking_app.schedule.settings()
+
+    @private.post("/settings")
+    def change_coach_settings(body: CoachSettings) -> CoachSettings:
+        """Replaces all of them. Booked lessons stay as they are."""
+        booking_app.change_coach_settings(body)
+        return booking_app.schedule.settings()
 
     # ---- text simulator and demo controls ------------------------------------
 

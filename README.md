@@ -17,10 +17,13 @@ dashboard, with a text simulator that stands in for the phone, is a React app in
 - **Natural conversations.** Two Claude agents with tools: a booking agent for clients and an admin agent
   for the coach. "Can I get a lesson this Friday?" or "anything upcoming?" work without fixed commands.
 - **Helps clients find a time.** A client who asks to book without a date is asked if they have one in mind. If
-  not, the assistant offers the rest of this week, and any other week they ask for, up to 4 weeks ahead.
+  not, the assistant offers the rest of this week, and any other week they ask for, up to 4 weeks ahead (the coach can change that).
 - **Rules live in code.** The agents decide what to say. `BookingService` decides every slot, seat
   and waitlist spot. When a rule says no, the reason goes back to the agent so it can explain.
-- **Private lessons and groups.** 1-on-1 lessons and group sessions for up to 4 players, with a waitlist.
+- **Private lessons and groups.** 1-on-1 lessons and group sessions, with a waitlist. The coach can rename, resize, add
+  and remove lesson types.
+- **The coach sets the schedule.** Weekly hours, days off, lesson types and booking rules are edited on the dashboard's
+  Settings page and apply right away. A booked lesson outside the new hours stays booked but takes nobody new.
 - **Instant booking.** The assistant repeats the details, the client says yes, and the lesson is booked. The
   free-seat check and the booking are one locked step, so two clients can't both get the last seat.
 - **Lesson swaps.** A client can offer their lesson for a time another client holds. The other client replies
@@ -63,8 +66,8 @@ four demo clients. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
 | `APP_PASSWORD` | `booking`, on your own computer only | The dashboard's password. A hosted app needs one of 10 or more characters |
 | `ENABLE_TEST_TOOLS` | on locally, off when hosted | Text simulator, demo clients and the reset button |
 
-Coach hours, how far ahead clients can book, group size, waitlist size, swap expiry and the booking threshold are in
-`booking_assistant/config.py`.
+The schedule and booking rules are not variables: the coach edits them on the Settings page. They are stored in the
+database, and what a new database starts with is in `booking_assistant/coach_settings.py`.
 
 ## Demo script
 
@@ -94,6 +97,7 @@ main.py                     starts the API (uvicorn main:app)
 booking_assistant/
   bootstrap.py              composition root: wires adapters, services, agents and router
   config.py                 settings from the environment
+  coach_settings.py         what the coach decides: lesson types, weekly hours, days off, booking rules
   models.py                 Client, Slot, Booking, WaitlistEntry, SwapRequest, Message
   ports.py                  Protocols the services depend on (repository, SMS)
   router.py                 coach's number -> admin agent, any other number -> booking agent
@@ -106,7 +110,7 @@ booking_assistant/
     waitlist.py             join the waitlist and offer freed spots
     swaps.py                request, accept, decline and expire lesson swaps
     clients.py              client name lookup
-    schedule.py             coach hours -> slots
+    schedule.py             keeps the slots in line with the coach's settings
     calendar.py             every slot with its bookings, waitlist and state
   adapters/
     orm.py                  SQLAlchemy tables
@@ -145,6 +149,7 @@ Every `/api` route except `session`, `login` and `logout` needs the sign-in cook
 | `GET /api/session`, `POST /api/login`, `POST /api/logout` | Sign-in |
 | `GET /api/dashboard` | Clients, slots and swap requests, read in one go |
 | `GET /api/conversations/{phone}` | One phone's texts |
+| `GET /api/settings`, `POST /api/settings` | The coach's settings, read and replaced as a whole |
 | `POST /api/test/text` | Text the assistant as any number, answered once it has replied |
 | `POST /api/test/expire-swaps`, `POST /api/test/reset` | Demo controls |
 

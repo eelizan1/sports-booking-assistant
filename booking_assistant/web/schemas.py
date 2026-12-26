@@ -53,6 +53,7 @@ class SlotClientOut(PersonOut):
 class SlotOut(BaseModel):
     id: int
     starts_at: datetime
+    lesson_type: str
     group: bool
     capacity: int
     seats_taken: int
@@ -60,6 +61,7 @@ class SlotOut(BaseModel):
     clients: list[SlotClientOut]
     waiting: int
     cancellations: int
+    off_schedule: bool  # booked, but outside the coach's current hours
 
 
 class SwapOut(BaseModel):
@@ -68,7 +70,7 @@ class SwapOut(BaseModel):
     holder: PersonOut
     offered_at: datetime
     wanted_at: datetime
-    group: bool
+    lesson_type: str
     status: Literal["pending", "accepted", "declined", "expired"]
     expires_at: datetime
 

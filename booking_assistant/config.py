@@ -1,4 +1,4 @@
-"""Settings, read from environment variables (see .env.example)."""
+"""Settings, read from environment variables (see .env.example). What the coach decides is in coach_settings.py."""
 
 from __future__ import annotations
 
@@ -39,14 +39,6 @@ class Settings:
         ("Cara", "+15550000003"),
         ("Dan", "+15550000004"),
     )
-
-    waitlist_max: int = 3
-    swap_expiry_hours: int = 24  # how long the other client has to answer a swap request
-    booking_threshold_hours: int = 24  # swaps close this long before either lesson starts
-    days_ahead: int = 28  # how far ahead clients can book, counting today
-    private_hours: tuple[int, ...] = (8, 9, 10, 17)  # 1-on-1 lessons
-    group_hours: tuple[int, ...] = (18,)  # groups of up to group_capacity
-    group_capacity: int = 4
 
     def now(self) -> datetime:
         """The coach's local time, without an offset, like every time the app stores."""

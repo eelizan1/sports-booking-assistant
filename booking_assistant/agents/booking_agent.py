@@ -7,6 +7,7 @@ from datetime import datetime
 import anthropic
 
 from .. import templates
+from ..coach_settings import LessonType
 from ..errors import RuleError
 from ..models import Slot
 from ..ports import Repository
@@ -20,7 +21,7 @@ this number to book, reschedule, swap or cancel lessons.
 How you write: these are SMS messages. Keep replies short, warm and plain: a few sentences, no markdown, \
 no bullet symbols, no emojis.
 
-Lessons: private lessons are 1 player. Group lessons fit up to {group_capacity} players.
+Lesson types: {lesson_types}.
 
 How to help:
 - A new client must tell you their name before their first booking. If you don't have it, ask for it \
@@ -65,6 +66,11 @@ This client's upcoming lessons: {lessons}
 Open swap requests: {swaps}"""
 
 
+def type_line(lesson: LessonType) -> str:
+    players = f"up to {lesson.capacity} players" if lesson.capacity > 1 else "1 player"
+    return f"{lesson.name} ({players})"
+
+
 def slot_view(slot: Slot) -> dict:
     return {
         "day": slot.starts_at.date().isoformat(),
@@ -97,22 +103,20 @@ def swap_line(swap: SwapDetails, phone: str) -> str:
 
 
 class BookingAgent(ToolAgent):
-    def __init__(
-        self, client: anthropic.Anthropic, model: str, effort: str, repo: Repository, booking: BookingService, settings
-    ):
+    def __init__(self, client: anthropic.Anthropic, model: str, effort: str, repo: Repository, booking: BookingService):
         super().__init__(client, model, effort, repo)
         self._repo = repo
         self._booking = booking
-        self._settings = settings
 
     def system_prompt(self, phone: str, now: datetime) -> str:
         lessons = "; ".join(
             f"{templates.when(s.starts_at)} {templates.kind(s)}" for _, s in self._booking.upcoming(phone)
         )
+        settings = self._booking.coach_settings()
         return SYSTEM_PROMPT.format(
-            group_capacity=self._settings.group_capacity,
+            lesson_types=", ".join(type_line(t) for t in settings.lesson_types),
             history_note=HISTORY_NOTE,
-            date_context=date_context(now, self._settings.days_ahead),
+            date_context=date_context(now, settings.days_ahead),
             lessons=lessons or "none",
             swaps="; ".join(swap_line(s, phone) for s in self._booking.pending_swaps(phone)) or "none",
             client=self._repo.get_or_create_client(phone).name or "new client, name not known yet",

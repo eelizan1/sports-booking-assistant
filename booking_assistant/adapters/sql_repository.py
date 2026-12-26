@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import create_engine, delete, func, inspect, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from ..coach_settings import GROUP, PRIVATE, CoachSettings, LessonType
 from ..models import (
     Booking,
     BookingStatus,
@@ -23,9 +24,10 @@ from ..models import (
     WaitlistEntry,
     WaitlistStatus,
 )
-from .orm import Base, BookingRow, ClientRow, MessageRow, SlotRow, SwapRow, WaitlistRow
+from .orm import Base, BookingRow, ClientRow, CoachSettingsRow, MessageRow, SlotRow, SwapRow, WaitlistRow
 
 CONFIRMED = BookingStatus.CONFIRMED.value
+SETTINGS_ID = 1
 
 
 def normalize_url(url: str) -> str:
@@ -37,7 +39,16 @@ def normalize_url(url: str) -> str:
 
 
 def _slot(row: SlotRow) -> Slot:
-    return Slot(row.id, row.starts_at, row.capacity, row.cancelled)
+    group = row.capacity > 1
+    return Slot(
+        row.id,
+        row.starts_at,
+        row.capacity,
+        row.cancelled,
+        row.type_id or (GROUP if group else PRIVATE),
+        row.type_name or ("Group lesson" if group else "Private lesson"),
+        bool(row.off_schedule),
+    )
 
 
 def _booking(row: BookingRow) -> Booking:
@@ -119,12 +130,46 @@ class SqlRepository:
         with self._session() as s:
             return [Client(r.phone, r.name) for r in s.scalars(select(ClientRow).order_by(ClientRow.id))]
 
+    # ---- the coach's settings --------------------------------------------
+
+    def load_coach_settings(self) -> CoachSettings | None:
+        with self._session() as s:
+            row = s.get(CoachSettingsRow, SETTINGS_ID)
+            return CoachSettings.model_validate_json(row.data) if row else None
+
+    def save_coach_settings(self, settings: CoachSettings) -> None:
+        with self._session() as s:
+            s.merge(CoachSettingsRow(id=SETTINGS_ID, data=settings.model_dump_json()))
+
     # ---- slots ----------------------------------------------------------
 
-    def ensure_slots(self, slots: list[tuple[datetime, int]]) -> None:
+    def sync_slots(
+        self, now: datetime, planned: dict[datetime, LessonType], revise: Callable[[Slot, int], Slot]
+    ) -> None:
         with self._session() as s:
-            existing = set(s.scalars(select(SlotRow.starts_at)))
-            s.add_all(SlotRow(starts_at=at, capacity=cap) for at, cap in slots if at not in existing)
+            rows = s.scalars(select(SlotRow).where(SlotRow.starts_at > now).order_by(SlotRow.id)).all()
+            taken = self._seats_by_slot(s, now)
+            for row in rows:
+                slot = _slot(row)
+                if revise(slot, taken.get(slot.id, 0)) != slot:
+                    self._revise(s, slot, revise)
+            existing = {row.starts_at for row in rows}
+            s.add_all(
+                SlotRow(starts_at=at, capacity=t.capacity, cancelled=False, type_id=t.id, type_name=t.name)
+                for at, t in planned.items()
+                if at > now and at not in existing
+            )
+
+    def _revise(self, s: Session, slot: Slot, revise: Callable[[Slot, int], Slot]) -> None:
+        """Count the seats again under the lock, in case someone just booked."""
+        if not self._lock_slot(s, slot.id):
+            return
+        new = revise(slot, self._seats_taken(s, slot.id))
+        s.execute(
+            update(SlotRow)
+            .where(SlotRow.id == slot.id)
+            .values(capacity=new.capacity, type_id=new.type_id, type_name=new.type_name, off_schedule=new.off_schedule)
+        )
 
     def get_slot(self, slot_id: int) -> Slot:
         with self._session() as s:
@@ -234,6 +279,16 @@ class SqlRepository:
         )
 
     @staticmethod
+    def _seats_by_slot(s: Session, after: datetime) -> dict[int, int]:
+        rows = s.execute(
+            select(BookingRow.slot_id, func.sum(BookingRow.party_size))
+            .join(SlotRow, SlotRow.id == BookingRow.slot_id)
+            .where(BookingRow.status == CONFIRMED, SlotRow.starts_at > after)
+            .group_by(BookingRow.slot_id)
+        )
+        return {slot_id: seats for slot_id, seats in rows}
+
+    @staticmethod
     def _lock_slot(s: Session, slot_id: int) -> bool:
         """Lock the slot until the transaction ends, so two clients can't both take the last seat.
 
@@ -243,10 +298,11 @@ class SqlRepository:
         return s.execute(update(SlotRow).where(*slot).values(capacity=SlotRow.capacity)).rowcount == 1
 
     def _lock_with_room(self, s: Session, slot_id: int, party_size: int) -> bool:
-        return (
-            self._lock_slot(s, slot_id)
-            and self._seats_taken(s, slot_id) + party_size <= s.get_one(SlotRow, slot_id).capacity
-        )
+        """Lock the slot and check that a new booking fits. A slot taken out of the schedule has no room."""
+        if not self._lock_slot(s, slot_id):
+            return False
+        slot = s.get_one(SlotRow, slot_id, populate_existing=True)
+        return not slot.off_schedule and self._seats_taken(s, slot_id) + party_size <= slot.capacity
 
     # ---- waitlist -------------------------------------------------------
 

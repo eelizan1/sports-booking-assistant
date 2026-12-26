@@ -6,7 +6,7 @@ import pytest
 from booking_assistant.adapters.sql_repository import SqlRepository
 from booking_assistant.config import Settings
 from booking_assistant.services.booking import BookingService
-from booking_assistant.services.schedule import build_slots
+from booking_assistant.services.schedule import ScheduleService
 from booking_assistant.services.swaps import SwapService
 from booking_assistant.services.waitlist import WaitlistService
 from tests.fakes import FakeSms
@@ -34,19 +34,24 @@ def clock():
 
 
 @pytest.fixture
-def repo(tmp_path, settings):
+def repo(tmp_path):
     """A temporary SQLite file, or TEST_DATABASE_URL (for example PostgreSQL) wiped clean."""
     url = os.getenv("TEST_DATABASE_URL", "").strip()
     repo = SqlRepository(url or f"sqlite:///{tmp_path / 'test.db'}")
     if url:
         repo.reset()
-    repo.ensure_slots(build_slots(settings, NOW.date()))
+    ScheduleService(repo, repo, lambda: NOW).sync()
     return repo
 
 
 @pytest.fixture
-def booking(repo, settings, clock):
+def schedule(repo, clock):
+    return ScheduleService(repo, repo, clock)
+
+
+@pytest.fixture
+def booking(repo, schedule, clock):
     sms = FakeSms(repo)
-    waitlist = WaitlistService(repo, repo, sms, settings)
-    swaps = SwapService(repo, waitlist, sms, settings, clock)
-    return BookingService(repo, waitlist, swaps, sms, settings, clock)
+    waitlist = WaitlistService(repo, repo, sms, schedule.settings)
+    swaps = SwapService(repo, waitlist, sms, COACH, schedule.settings, clock)
+    return BookingService(repo, waitlist, swaps, sms, COACH, schedule.settings, clock)
