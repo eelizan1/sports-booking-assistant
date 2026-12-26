@@ -1,4 +1,4 @@
-"""Texts that code sends on its own (coach alerts, waitlist offers, swaps, rain cancels). The agents write the rest."""
+"""Texts that code sends on its own (coach alerts, waitlist offers, swaps, rain cancels, how to pay). The agents write the rest."""
 
 from __future__ import annotations
 
@@ -27,6 +27,12 @@ def no_slot(starts_at: datetime, open_slots: list[Slot]) -> str:
         return f"Sorry, there's nothing open on {starts_at:%a %b %d}. Try another day?"
     times = ", ".join(f"{s.starts_at:%I:%M %p}".lstrip("0") for s in open_slots)
     return f"Sorry, {when(starts_at)} isn't available. Open that day: {times}."
+
+
+def how_to_pay(venmo: str, zelle: str) -> str:
+    """Empty when the coach has set neither."""
+    ways = [f"{service} {handle}" for service, handle in (("Venmo", venmo), ("Zelle", zelle)) if handle]
+    return f"To pay for your lesson, {' or '.join(ways)}" if ways else ""
 
 
 def spot_open(slot: Slot) -> str:

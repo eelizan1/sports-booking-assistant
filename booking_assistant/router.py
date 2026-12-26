@@ -55,6 +55,8 @@ class MessageRouter:
             return templates.AGENT_DOWN
         if result.text:
             self._sms.send(phone, result.text, author="agent", tools_used="; ".join(result.tools_used) or None)
+        for follow_up in result.follow_ups:
+            self._sms.send(phone, follow_up)
         total = perf_counter() - started
         timing_log.info(
             "Answered in %.1fs: %.1fs in %d Claude calls, %.1fs in the database and app",

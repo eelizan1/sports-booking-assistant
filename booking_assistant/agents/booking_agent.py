@@ -13,7 +13,18 @@ from ..models import Slot
 from ..ports import Repository
 from ..services.booking import BookingService, BookResult, TakenSlot
 from ..services.swaps import SwapDetails
-from .base import DAY, HISTORY_NOTE, TIME, NoReplyNeeded, Tool, ToolAgent, date_context, parse_day, parse_start
+from .base import (
+    DAY,
+    HISTORY_NOTE,
+    TIME,
+    FollowUp,
+    NoReplyNeeded,
+    Tool,
+    ToolAgent,
+    date_context,
+    parse_day,
+    parse_start,
+)
 
 SYSTEM_PROMPT = """You are the text-message booking assistant for a tennis and pickleball coach. Clients text \
 this number to book, reschedule, swap or cancel lessons.
@@ -52,7 +63,7 @@ and the coach is told, so then just tell them it's booked, and add in a few word
 reschedule, cancel or ask to swap.
 - Waitlist: call book_lesson for a taken time only after they say yes to joining its waitlist. It returns \
 waitlisted: tell them you'll text if a spot opens. Any lesson they already have stays booked.
-- You don't handle payment. If they ask, say they pay the coach the usual way.
+- {payment}
 - Before rescheduling or cancelling, check their lessons with my_lessons. Only cancel or reschedule when the \
 client clearly asked for it. If they have more than one lesson and it's unclear which, ask.
 - If they reply yes to a waitlist offer, call accept_waitlist_offer.
@@ -75,6 +86,13 @@ that, without repeating the swap.
 Client on file: {client}
 This client's upcoming lessons: {lessons}
 Open swap requests: {swaps}"""
+
+
+PAYMENT_SET = """Clients pay the coach directly. After you book a lesson, the system texts them how to pay right after \
+your reply, so leave paying out of it. If they ask how to pay, call send_payment_details, which texts them the same. \
+Never write the payment details yourself, and say the coach will text them back if they ask whether a payment arrived."""
+
+PAYMENT_NOT_SET = "You don't handle payment. If they ask, say they pay the coach the usual way."
 
 
 def type_line(lesson: LessonType) -> str:
@@ -126,6 +144,10 @@ class BookingAgent(ToolAgent):
         self._repo = repo
         self._booking = booking
 
+    def _how_to_pay(self) -> str:
+        settings = self._booking.coach_settings()
+        return templates.how_to_pay(settings.venmo, settings.zelle)
+
     def system_prompt(self, phone: str, now: datetime) -> str:
         lessons = "; ".join(
             f"{templates.when(s.starts_at)} {templates.kind(s)}" for _, s in self._booking.upcoming(phone)
@@ -133,6 +155,7 @@ class BookingAgent(ToolAgent):
         settings = self._booking.coach_settings()
         return SYSTEM_PROMPT.format(
             lesson_types=", ".join(type_line(t) for t in settings.lesson_types),
+            payment=PAYMENT_SET if templates.how_to_pay(settings.venmo, settings.zelle) else PAYMENT_NOT_SET,
             history_note=HISTORY_NOTE,
             date_context=date_context(now, settings.days_ahead),
             lessons=lessons or "none",
@@ -142,6 +165,11 @@ class BookingAgent(ToolAgent):
 
     def tools(self, phone: str, now: datetime) -> list[Tool]:
         b = self._booking
+
+        def booked(result: BookResult) -> dict | FollowUp:
+            """A new booking is followed by how to pay for it, if the coach has set that."""
+            how_to_pay = self._how_to_pay() if result.status == "confirmed" else ""
+            return FollowUp(book_view(result), how_to_pay) if how_to_pay else book_view(result)
 
         def find_open_times(start_day: str, end_day: str | None = None, party_size: int = 1) -> dict:
             start = parse_day(start_day)
@@ -157,10 +185,10 @@ class BookingAgent(ToolAgent):
                 raise RuleError("The name is empty.")
             return {"saved": True, "name": self._repo.set_client_name(phone, name).name}
 
-        def book_lesson(day: str, start_time: str, party_size: int = 1) -> dict:
+        def book_lesson(day: str, start_time: str, party_size: int = 1) -> dict | FollowUp:
             if not self._repo.get_or_create_client(phone).name:
                 raise RuleError("Ask for the client's name and save it with save_client_name before booking.")
-            return book_view(b.book(phone, parse_start(day, start_time), party_size))
+            return booked(b.book(phone, parse_start(day, start_time), party_size))
 
         def my_lessons() -> dict:
             return {"lessons": [slot_view(s) | {"players": bk.party_size} for bk, s in b.upcoming(phone)]}
@@ -176,8 +204,14 @@ class BookingAgent(ToolAgent):
             slot = b.cancel(phone, parse_start(day, start_time) if day and start_time else None)
             return {"cancelled": slot_view(slot)}
 
-        def accept_waitlist_offer() -> dict:
-            return book_view(b.accept_offer(phone))
+        def accept_waitlist_offer() -> dict | FollowUp:
+            return booked(b.accept_offer(phone))
+
+        def send_payment_details(more_to_answer: bool) -> dict | FollowUp:
+            how_to_pay = self._how_to_pay()
+            if not how_to_pay:
+                raise RuleError("The coach has not set payment details. Say they pay the coach the usual way.")
+            return FollowUp({"status": "sent right after your reply"}, how_to_pay, reply_needed=more_to_answer)
 
         def request_swap(
             wanted_day: str, wanted_start_time: str, own_day: str | None = None, own_start_time: str | None = None
@@ -241,6 +275,18 @@ class BookingAgent(ToolAgent):
                 "accept_waitlist_offer",
                 "Take the waitlist spot that was offered to this client.",
                 accept_waitlist_offer,
+            ),
+            Tool(
+                "send_payment_details",
+                "Text this client how to pay the coach.",
+                send_payment_details,
+                {
+                    "more_to_answer": {
+                        "type": "boolean",
+                        "description": "True only if their text also asks for something besides how to pay.",
+                    }
+                },
+                ["more_to_answer"],
             ),
             Tool(
                 "request_swap",

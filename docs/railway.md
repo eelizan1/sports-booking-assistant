@@ -40,7 +40,8 @@ sign-in cookie stays on it. Railway builds both repositories by itself, without 
 
 5. Deploy, then generate a domain for `booking-ui` under Settings, Networking, with port 8080. Open it and sign in
    with `APP_PASSWORD`. The tables and the open slots for the next 4 weeks are created on the first start.
-6. Open the Postgres service's Backups tab and turn on a schedule.
+6. On the dashboard's Settings page, fill in Venmo and Zelle so clients are texted how to pay. Blank means no text.
+7. Open the Postgres service's Backups tab and turn on a schedule.
 
 Without `DATABASE_URL` the app falls back to a SQLite file, which Railway deletes on every deploy.
 

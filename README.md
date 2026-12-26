@@ -5,7 +5,8 @@ An AI assistant that runs a tennis and pickleball coach's lesson bookings over t
 Clients text to book, reschedule, swap or cancel. They pick a time, confirm it, and the
 lesson is booked right away. The coach texts the same number to check the schedule or cancel a rained-out
 day, and gets a text the moment a booking is made, moved, swapped or cancelled. When someone cancels, the
-freed spot is offered to the waitlist. Payment is not handled here: the coach uses a separate system for it.
+freed spot is offered to the waitlist. Clients pay the coach directly: the app tells them how, and doesn't take or
+track payments.
 
 This is a proof of concept. This repository holds the agents, the booking rules and a FastAPI server. The coach's
 dashboard, with a text simulator that stands in for the phone, is a React app in the `sports-booking-ui` repository.
@@ -34,6 +35,8 @@ dashboard, with a text simulator that stands in for the phone, is a React app in
 - **Taken times lead somewhere.** Asking for a time someone else has gets an offer of what the rules allow: a swap, if
   the client has a lesson to trade, the waitlist, or other open times. After booking, clients are told they can text to
   reschedule, cancel or ask to swap.
+- **How to pay.** After a booking, the client is texted the coach's Venmo and Zelle, exactly as typed on the Settings
+  page, and again if they ask. With both left blank, no payment text is sent.
 - **Coach alerts.** The coach is texted as soon as a client books, reschedules, swaps or cancels.
 - **Rain cancels.** The coach says "rain cancel Saturday", sees what would be cancelled, confirms in a
   second text, and every client booked that day is told.
@@ -70,8 +73,8 @@ no clients: a number becomes a client on its first text. To use PostgreSQL inste
 | `APP_PASSWORD` | `booking`, on your own computer only | The dashboard's password. A hosted app needs one of 10 or more characters |
 | `ENABLE_TEST_TOOLS` | on locally, off when hosted | Text simulator and the reset button |
 
-The schedule and booking rules are not variables: the coach edits them on the Settings page. They are stored in the
-database, and what a new database starts with is in `booking_assistant/coach_settings.py`.
+The schedule, booking rules and payment details are not variables: the coach edits them on the Settings page. They are
+stored in the database, and what a new database starts with is in `booking_assistant/coach_settings.py`.
 
 ## Demo script
 
@@ -101,13 +104,13 @@ main.py                     starts the API (uvicorn main:app)
 booking_assistant/
   bootstrap.py              composition root: wires adapters, services, agents and router
   config.py                 settings from the environment
-  coach_settings.py         what the coach decides: lesson types, weekly hours, days off, booking rules
+  coach_settings.py         what the coach decides: lesson types, weekly hours, days off, booking rules, payment details
   models.py                 Client, Slot, Booking, WaitlistEntry, SwapRequest, Message
   ports.py                  Protocols the services depend on (repository, SMS)
   router.py                 coach's number -> admin agent, any other number -> booking agent
   agents/
     base.py                 ToolAgent: Claude tool-use loop with conversation history
-    booking_agent.py        client tools: open times, book, my lessons, reschedule, cancel, swap, accept offer
+    booking_agent.py        client tools: open times, book, my lessons, reschedule, cancel, swap, accept offer, how to pay
     admin_agent.py          coach tools: list bookings, preview / confirm / discard cancellation
   services/
     booking.py              book, cancel, reschedule, rain cancel, coach alerts
