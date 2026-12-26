@@ -9,7 +9,7 @@ from .dashboard import add_dashboard
 
 
 def create_server(booking_app: App) -> FastAPI:
-    server = FastAPI(title="Sports Booking Assistant", docs_url=None, redoc_url=None, openapi_url=None)
+    server = FastAPI(title="Sports Booking Service", docs_url=None, redoc_url=None, openapi_url=None)
 
     @server.get("/healthz")
     def healthz() -> dict[str, str]:

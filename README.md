@@ -1,4 +1,4 @@
-# Sports Booking Assistant
+# Sports Booking Service
 
 An AI assistant that runs a tennis and pickleball coach's lesson bookings over text message.
 
