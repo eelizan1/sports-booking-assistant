@@ -50,8 +50,8 @@ uvicorn main:app --reload
 The API is now on http://localhost:8000. Start the dashboard from the `sports-booking-ui` folder with `npm install` and
 `npm run dev`, open http://localhost:5173 and sign in with the password `booking`.
 
-On first start the app creates `booking.db` (SQLite), the coach's open slots for the next 4 weeks and
-four demo clients. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
+On first start the app creates `booking.db` (SQLite) with the coach's open slots for the next 4 weeks and
+no clients: a number becomes a client on its first text. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
 
 ## Configuration
 
@@ -64,14 +64,16 @@ four demo clients. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
 | `COACH_PHONE` | `+15550000000` | Texts from this number go to the admin agent |
 | `TIMEZONE` | `America/New_York` | The coach's time zone |
 | `APP_PASSWORD` | `booking`, on your own computer only | The dashboard's password. A hosted app needs one of 10 or more characters |
-| `ENABLE_TEST_TOOLS` | on locally, off when hosted | Text simulator, demo clients and the reset button |
+| `ENABLE_TEST_TOOLS` | on locally, off when hosted | Text simulator and the reset button |
 
 The schedule and booking rules are not variables: the coach edits them on the Settings page. They are stored in the
 database, and what a new database starts with is in `booking_assistant/coach_settings.py`.
 
 ## Demo script
 
-Open the **Text simulator** page, choose who is texting, and type the way a real person would.
+Open the **Text simulator** page, choose who is texting, and type the way a real person would. There are no clients at
+first. Whenever a step names a new one, choose "New client number", enter any number not used yet, and give the
+name when the assistant asks. From then on they are in the list.
 
 1. **Book.** As Alice: "I want to book a session this Friday". Pick a time, then say yes when the assistant
    repeats the details. The coach gets a "New booking" text right then.
@@ -84,8 +86,6 @@ Open the **Text simulator** page, choose who is texting, and type the way a real
    every request, and its **Expire all requests** button demos the expiry.
 6. **Coach schedule.** As the coach: "any upcoming bookings?"
 7. **Rain cancel.** As the coach: "rain cancel Saturday", then "yes".
-8. **New client.** Choose "New client number" and text from any number. The agent asks for a name before
-   booking.
 
 The chat refreshes every 2 seconds, so texts sent by the system (coach alerts, waitlist offers) appear on
 their own.

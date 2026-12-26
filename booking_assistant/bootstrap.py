@@ -42,19 +42,11 @@ class App:
         with self._lock:
             self.schedule.change(coach_settings)
 
-    def seed(self) -> None:
-        self.schedule.sync()
-        if not self.settings.test_tools:
-            return  # real clients only
-        known = {c.phone for c in self.repo.list_clients()}
-        for name, phone in self.settings.demo_clients:
-            if phone not in known:
-                self.repo.set_client_name(phone, name)
-
     def reset(self) -> None:
+        """Delete everything, then open the lesson times a new database starts with."""
         with self._lock:
             self.repo.reset()
-            self.seed()
+            self.schedule.sync()
 
 
 def build_app(settings: Settings, claude: anthropic.Anthropic | None = None) -> App:
@@ -76,5 +68,5 @@ def build_app(settings: Settings, claude: anthropic.Anthropic | None = None) -> 
         settings.now,
     )
     app = App(settings, repo, booking, CalendarService(repo), schedule, router)
-    app.seed()
+    schedule.sync()
     return app

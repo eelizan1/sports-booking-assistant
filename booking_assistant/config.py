@@ -32,14 +32,6 @@ class Settings:
     enable_test_tools: str = _env("ENABLE_TEST_TOOLS", "")  # not set: on locally, off when hosted
     railway_environment: str = _env("RAILWAY_ENVIRONMENT_NAME", "")  # set by Railway
 
-    # Clients loaded into a fresh demo database. New numbers that text in become clients too.
-    demo_clients: tuple[tuple[str, str], ...] = (
-        ("Alice", "+15550000001"),
-        ("Bob", "+15550000002"),
-        ("Cara", "+15550000003"),
-        ("Dan", "+15550000004"),
-    )
-
     def now(self) -> datetime:
         """The coach's local time, without an offset, like every time the app stores."""
         return datetime.now(ZoneInfo(self.timezone)).replace(tzinfo=None)

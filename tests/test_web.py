@@ -46,6 +46,12 @@ def signed_in(make_client):
     return make
 
 
+def add_clients(client) -> None:
+    """A new app has no clients."""
+    client.booking_app.repo.set_client_name(ALICE, "Alice")
+    client.booking_app.repo.set_client_name(BOB, "Bob")
+
+
 def free_slot(days=3, hour=9) -> datetime:
     day = Settings().now().date() + timedelta(days=days)
     return datetime(day.year, day.month, day.day, hour)
@@ -121,6 +127,7 @@ def test_health_check_is_open(make_client):
 
 def test_dashboard_shows_slots_with_their_clients(signed_in):
     client = signed_in()
+    add_clients(client)
     at = free_slot()
     client.booking_app.booking.book(ALICE, at, 1)
     client.booking_app.booking.book(BOB, at, 1)  # waitlisted
@@ -135,6 +142,7 @@ def test_dashboard_shows_slots_with_their_clients(signed_in):
 
 def test_swaps_are_listed_and_can_be_expired(signed_in):
     client = signed_in()
+    add_clients(client)
     booking = client.booking_app.booking
     booking.book(ALICE, free_slot(3), 1)
     booking.book(BOB, free_slot(4), 1)
@@ -162,6 +170,7 @@ def test_text_books_a_lesson_and_alerts_the_coach(signed_in):
     at = free_slot()
     booking_call = tool("book_lesson", day=f"{at:%Y-%m-%d}", start_time=f"{at:%H:%M}")
     client = signed_in([booking_call], [text("You're booked!")])
+    add_clients(client)
     assert client.post("/api/test/text", json={"phone": "(555) 000-0001", "text": "yes"}).json() == {"ok": True}
     chat = client.get(f"/api/conversations/{ALICE}").json()
     assert [(m["direction"], m["body"]) for m in chat] == [("in", "yes"), ("out", "You're booked!")]
@@ -176,21 +185,23 @@ def test_bad_texts_are_refused(signed_in, body):
     assert response.status_code == 400 and response.json() == {"error": "bad_request"}
 
 
-def test_reset_needs_the_exact_words(signed_in):
+def test_only_people_who_text_in_are_clients_until_a_reset(signed_in):
     client = signed_in([text("Hi! What's your name?")])
+    assert client.get("/api/dashboard").json()["clients"] == []
     client.post("/api/test/text", json={"phone": NEW, "text": "hello"})
+    assert [c["phone"] for c in client.get("/api/dashboard").json()["clients"]] == [NEW]
     assert client.post("/api/test/reset", json={"confirm": "yes"}).status_code == 400
     assert len(client.get(f"/api/conversations/{NEW}").json()) == 2
     assert client.post("/api/test/reset", json={"confirm": "delete everything"}).status_code == 200
     assert client.get(f"/api/conversations/{NEW}").json() == []
-    assert NEW not in [c["phone"] for c in client.get("/api/dashboard").json()["clients"]]
+    data = client.get("/api/dashboard").json()
+    assert data["clients"] == [] and data["slots"]
 
 
-def test_without_test_tools_there_is_no_simulator_and_no_demo_data(signed_in):
+def test_without_test_tools_there_is_no_simulator(signed_in):
     client = signed_in(enable_test_tools="false")
     assert client.get("/api/session").json() == {"signed_in": True, "test_tools": False}
     assert client.post("/api/test/text", json={"phone": NEW, "text": "hi"}).status_code == 404
-    assert client.get("/api/dashboard").json()["clients"] == []
 
 
 # ---- the coach's settings ----------------------------------------------------------

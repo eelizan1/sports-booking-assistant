@@ -7,12 +7,12 @@ from booking_assistant.agents.admin_agent import AdminAgent
 from booking_assistant.agents.base import date_context
 from booking_assistant.agents.booking_agent import BookingAgent
 from booking_assistant.router import MessageRouter
-from tests.conftest import ALICE, COACH
+from tests.conftest import ALICE, BOB, CARA, COACH
 from tests.fakes import FakeClaude, FakeSms, text, tool
 
 
 def make_router(fake, repo, booking, settings, clock):
-    for name, phone in settings.demo_clients:
+    for name, phone in (("Alice", ALICE), ("Bob", BOB), ("Cara", CARA)):
         repo.set_client_name(phone, name)
     return MessageRouter(
         BookingAgent(fake, "claude-opus-5-5", "medium", repo, booking),
