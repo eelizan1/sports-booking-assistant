@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import datetime
+from time import perf_counter
 
 from . import templates
 from .agents.base import AgentUnavailable, ToolAgent
 from .phone import normalize_phone
 from .ports import ClientRepository, MessageLog, SmsSender
 from .services.booking import BookingService
+
+timing_log = logging.getLogger("booking_assistant.timing")
 
 
 class MessageRouter:
@@ -34,6 +38,7 @@ class MessageRouter:
         self._clock = clock
 
     def handle(self, phone: str, text: str) -> str:
+        started = perf_counter()
         phone = normalize_phone(phone)
         if phone != self._coach_phone:
             self._clients.get_or_create_client(phone)  # a new number becomes a new client on its first text
@@ -48,4 +53,12 @@ class MessageRouter:
             self._sms.send(phone, templates.AGENT_DOWN)
             return templates.AGENT_DOWN
         self._sms.send(phone, result.text, author="agent", tools_used="; ".join(result.tools_used) or None)
+        total = perf_counter() - started
+        timing_log.info(
+            "Answered in %.1fs: %.1fs in %d Claude calls, %.1fs in the database and app",
+            total,
+            result.claude_seconds,
+            result.claude_calls,
+            total - result.claude_seconds,
+        )
         return result.text

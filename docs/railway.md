@@ -44,6 +44,17 @@ sign-in cookie stays on it. Railway builds both repositories by itself, without 
 
 Without `DATABASE_URL` the app falls back to a SQLite file, which Railway deletes on every deploy.
 
+## If replies are slow
+
+One text takes about 75 round trips to the database, so all three services need to be in the same region (each
+service's Settings). For every reply the `booking-api` log says how long Claude took and how long the rest took:
+
+```
+Answered in 2.1s: 2.0s in 2 Claude calls, 0.1s in the database and app
+```
+
+A high last number means the database is far away or slow.
+
 ## Test tools
 
 `ENABLE_TEST_TOOLS=true` turns on the text simulator and the reset button, which deletes
