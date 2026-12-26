@@ -46,6 +46,6 @@ Without `DATABASE_URL` the app falls back to a SQLite file, which Railway delete
 
 ## Test tools
 
-`ENABLE_TEST_TOOLS=true` turns on the text simulator, the demo clients and the reset button, which deletes
+`ENABLE_TEST_TOOLS=true` turns on the text simulator and the reset button, which deletes
 everything. It is off on a hosted app unless you set it. The app has no real texting yet, so the simulator is the only
 way to text the assistant. Once a real SMS adapter is added, remove this variable wherever real clients are.

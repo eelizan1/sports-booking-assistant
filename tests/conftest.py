@@ -25,7 +25,7 @@ class Clock:
 
 @pytest.fixture
 def settings():
-    return Settings(coach_phone=COACH, demo_clients=(("Alice", ALICE), ("Bob", BOB), ("Cara", CARA)))
+    return Settings(coach_phone=COACH)
 
 
 @pytest.fixture
