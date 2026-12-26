@@ -31,6 +31,9 @@ dashboard, with a text simulator that stands in for the phone, is a React app in
   yes or no. A yes swaps the two lessons at once, with no coach approval, and both clients and the coach are
   texted. A no leaves both lessons as they were. A request expires after 24 hours, or once either lesson is
   less than 24 hours away.
+- **Taken times lead somewhere.** Asking for a time someone else has gets an offer of what the rules allow: a swap, if
+  the client has a lesson to trade, the waitlist, or other open times. After booking, clients are told they can text to
+  reschedule, cancel or ask to swap.
 - **Coach alerts.** The coach is texted as soon as a client books, reschedules, swaps or cancels.
 - **Rain cancels.** The coach says "rain cancel Saturday", sees what would be cancelled, confirms in a
   second text, and every client booked that day is told.
@@ -79,11 +82,11 @@ name when the assistant asks. From then on they are in the list.
 1. **Book.** As Alice: "I want to book a session this Friday". Pick a time, then say yes when the assistant
    repeats the details. The coach gets a "New booking" text right then.
 2. **Book without a date.** As Dan: "I'd like to book a lesson". The assistant asks private or group, and what date and time. Reply "what's open this week?" to get this week's open times, then "what about next week?" for the week after.
-3. **Waitlist.** As Bob, ask for Alice's time (he is waitlisted). As Alice: "cancel my lesson". Bob is
+3. **Waitlist.** As Bob, ask for Alice's time, then say yes to the waitlist. As Alice: "cancel my lesson". Bob is
    offered the spot. As Bob: "yes".
 4. **Reschedule.** As Bob: "can we move it to Sunday at 10?"
-5. **Swap.** Book a private lesson as Cara and another as Dan, both at least two days out. As Cara: "can I swap
-   with whoever has" Dan's time. As Dan: "yes". Both are texted, and so is the coach. The **Swaps** page lists
+5. **Swap.** Book a private lesson as Cara and another as Dan, both at least two days out. As Cara, ask to
+   move to Dan's time, then say yes to asking for a swap. As Dan: "yes". Both are texted, and so is the coach. The **Swaps** page lists
    every request, and its **Expire all requests** button demos the expiry.
 6. **Coach schedule.** As the coach: "any upcoming bookings?"
 7. **Rain cancel.** As the coach: "rain cancel Saturday", then "yes".
