@@ -77,6 +77,7 @@ class SwapRequest:
 
 @dataclass
 class Message:
+    id: int
     phone: str
     direction: Literal["in", "out"]
     body: str

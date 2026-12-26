@@ -75,7 +75,6 @@ class MessageRow(Base):
     phone: Mapped[str] = mapped_column(String(20))
     direction: Mapped[str] = mapped_column(String(3))
     body: Mapped[str] = mapped_column(Text)
-    # Local time, like the rest of the app (the database's now() would be UTC on SQLite).
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime)  # the coach's local time, like the rest of the app
     author: Mapped[str | None] = mapped_column(String(10))  # outgoing only: "agent" or "system"
     tools_used: Mapped[str | None] = mapped_column(Text)  # what the agent looked up before replying

@@ -5,11 +5,11 @@ Implements every repository Protocol in ports.py.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import create_engine, func, inspect, select, text, update
+from sqlalchemy import create_engine, delete, func, inspect, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..models import (
@@ -61,7 +61,8 @@ def _swap(row: SwapRow) -> SwapRequest:
 
 
 class SqlRepository:
-    def __init__(self, database_url: str):
+    def __init__(self, database_url: str, clock: Callable[[], datetime] = datetime.now):
+        self._clock = clock
         url = normalize_url(database_url)
         connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
         self._engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
@@ -93,8 +94,10 @@ class SqlRepository:
             yield session
 
     def reset(self) -> None:
-        Base.metadata.drop_all(self._engine)
-        Base.metadata.create_all(self._engine)
+        """Delete every row in one step, so the dashboard can keep reading meanwhile."""
+        with self._session() as s:
+            for table in reversed(Base.metadata.sorted_tables):
+                s.execute(delete(table))
 
     # ---- clients --------------------------------------------------------
 
@@ -191,6 +194,18 @@ class SqlRepository:
             )
             return [_booking(r) for r in rows]
 
+    def active_bookings_by_slot(self, slot_ids: list[int]) -> dict[int, list[Booking]]:
+        with self._session() as s:
+            rows = s.scalars(
+                select(BookingRow)
+                .where(BookingRow.slot_id.in_(slot_ids), BookingRow.status == CONFIRMED)
+                .order_by(BookingRow.id)
+            )
+            by_slot: dict[int, list[Booking]] = {}
+            for row in rows:
+                by_slot.setdefault(row.slot_id, []).append(_booking(row))
+            return by_slot
+
     def upcoming_bookings_for(self, phone: str, now: datetime) -> list[Booking]:
         with self._session() as s:
             rows = s.scalars(
@@ -241,6 +256,15 @@ class SqlRepository:
                 .order_by(WaitlistRow.id)
             )
             return [_entry(r) for r in rows]
+
+    def waiting_counts(self, slot_ids: list[int]) -> dict[int, int]:
+        with self._session() as s:
+            rows = s.execute(
+                select(WaitlistRow.slot_id, func.count())
+                .where(WaitlistRow.slot_id.in_(slot_ids), WaitlistRow.status == WaitlistStatus.WAITING.value)
+                .group_by(WaitlistRow.slot_id)
+            )
+            return {slot_id: count for slot_id, count in rows}
 
     def offered_entry_for(self, phone: str) -> WaitlistEntry | None:
         with self._session() as s:
@@ -313,9 +337,18 @@ class SqlRepository:
         self, phone: str, direction: str, body: str, author: str | None = None, tools_used: str | None = None
     ) -> None:
         with self._session() as s:
-            s.add(MessageRow(phone=phone, direction=direction, body=body, author=author, tools_used=tools_used))
+            s.add(
+                MessageRow(
+                    phone=phone,
+                    direction=direction,
+                    body=body,
+                    created_at=self._clock(),
+                    author=author,
+                    tools_used=tools_used,
+                )
+            )
 
     def conversation(self, phone: str) -> list[Message]:
         with self._session() as s:
             rows = s.scalars(select(MessageRow).where(MessageRow.phone == phone).order_by(MessageRow.id))
-            return [Message(r.phone, r.direction, r.body, r.created_at, r.author, r.tools_used) for r in rows]
+            return [Message(r.id, r.phone, r.direction, r.body, r.created_at, r.author, r.tools_used) for r in rows]
