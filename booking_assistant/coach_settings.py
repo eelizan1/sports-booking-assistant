@@ -1,4 +1,5 @@
-"""What the coach decides on the dashboard's Settings page: lesson types, weekly hours, days off and booking rules."""
+"""What the coach decides on the dashboard's Settings page: lesson types, weekly hours, days off, booking rules and how
+clients pay."""
 
 from __future__ import annotations
 
@@ -20,6 +21,10 @@ def _whole_minute(value: time) -> time:
     if value.tzinfo or value.second or value.microsecond:
         raise ValueError("not a plain HH:MM time")
     return value
+
+
+# Texted to clients as typed. Blank when the coach doesn't take that kind of payment.
+PaymentHandle = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100), AfterValidator(_one_line)]
 
 
 class _Frozen(BaseModel):
@@ -72,6 +77,9 @@ class CoachSettings(_Frozen):
     waitlist_max: int = Field(default=3, ge=0, le=20)
     swap_expiry_hours: int = Field(default=24, ge=1, le=168)  # how long the other client has to answer
     swap_cutoff_hours: int = Field(default=24, ge=0, le=168)  # swaps close this long before either lesson
+
+    venmo: PaymentHandle = ""
+    zelle: PaymentHandle = ""
 
     @model_validator(mode="after")
     def _consistent(self) -> CoachSettings:
