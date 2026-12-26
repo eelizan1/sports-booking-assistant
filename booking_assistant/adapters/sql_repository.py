@@ -322,6 +322,18 @@ class SqlRepository:
             )
             return [_entry(r) for r in rows]
 
+    def waiting_entries_by_slot(self, slot_ids: list[int]) -> dict[int, list[WaitlistEntry]]:
+        with self._session() as s:
+            rows = s.scalars(
+                select(WaitlistRow)
+                .where(WaitlistRow.slot_id.in_(slot_ids), WaitlistRow.status == WaitlistStatus.WAITING.value)
+                .order_by(WaitlistRow.id)
+            )
+            by_slot: dict[int, list[WaitlistEntry]] = {}
+            for row in rows:
+                by_slot.setdefault(row.slot_id, []).append(_entry(row))
+            return by_slot
+
     def waiting_counts(self, slot_ids: list[int]) -> dict[int, int]:
         with self._session() as s:
             rows = s.execute(

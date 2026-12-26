@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from enum import Enum
 
 from .. import templates
 from ..coach_settings import CoachSettings
 from ..models import Slot, WaitlistStatus
 from ..ports import BookingRepository, SmsSender, WaitlistRepository
+
+
+class WaitlistChoice(str, Enum):
+    """Where a client stands with a full slot's waitlist."""
+
+    CAN_JOIN = "can join"
+    ALREADY_ON_IT = "already on it"
+    FULL = "full"
 
 
 class WaitlistService:
@@ -28,6 +37,19 @@ class WaitlistService:
             return False
         self._waitlist.add_entry(slot.id, phone, party_size)
         return True
+
+    def choices(self, slots: list[Slot], phone: str) -> dict[int, WaitlistChoice]:
+        """What this client can do about each slot's waitlist, by slot id."""
+        limit = self._coach_settings().waitlist_max
+        waiting = self._waitlist.waiting_entries_by_slot([s.id for s in slots])
+
+        def choice(slot: Slot) -> WaitlistChoice:
+            entries = waiting.get(slot.id, [])
+            if any(e.phone == phone for e in entries):
+                return WaitlistChoice.ALREADY_ON_IT
+            return WaitlistChoice.FULL if len(entries) >= limit else WaitlistChoice.CAN_JOIN
+
+        return {s.id: choice(s) for s in slots}
 
     def leave(self, slot: Slot, phone: str) -> None:
         for entry in self._waitlist.waiting_entries(slot.id):

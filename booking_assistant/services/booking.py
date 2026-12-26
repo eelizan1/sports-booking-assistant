@@ -17,13 +17,26 @@ from ..models import Booking, BookingStatus, Slot, WaitlistStatus
 from ..ports import Repository, SmsSender
 from .clients import client_name
 from .swaps import SwapDetails, SwapService
-from .waitlist import WaitlistService
+from .waitlist import WaitlistChoice, WaitlistService
 
 
 @dataclass
 class BookResult:
     status: str  # "confirmed" or "waitlisted"
     slot: Slot
+
+
+@dataclass
+class TakenSlot:
+    slot: Slot
+    swap_for: list[Slot]  # the client's own lessons they could ask to trade for it
+    waitlist: WaitlistChoice
+
+
+@dataclass
+class Availability:
+    open: list[Slot]
+    taken: list[TakenSlot]
 
 
 @dataclass
@@ -56,11 +69,19 @@ class BookingService:
 
     def open_slots(self, start: date, end: date, party_size: int = 1) -> list[Slot]:
         """Future, on offer, and with room for the party."""
-        return [
-            s
-            for s in self._slots_between(start, end)
-            if s.on_offer and s.starts_at > self._clock() and self._has_room(s, party_size)
-        ]
+        return self._split_by_room(start, end, party_size)[0]
+
+    def availability(self, phone: str, start: date, end: date, party_size: int = 1) -> Availability:
+        """The open slots, and the taken ones with what this client can do about each. Leaves out their own lessons."""
+        open_slots, full = self._split_by_room(start, end, party_size)
+        if not full:
+            return Availability(open_slots, [])
+        own = self.upcoming(phone)
+        own_ids = {slot.id for _, slot in own}
+        taken = [s for s in full if s.id not in own_ids]
+        trades = self._swaps.tradable(own, taken)
+        waitlists = self._waitlist.choices(taken, phone)
+        return Availability(open_slots, [TakenSlot(s, trades.get(s.id, []), waitlists[s.id]) for s in taken])
 
     def upcoming(self, phone: str) -> list[tuple[Booking, Slot]]:
         bookings = self._repo.upcoming_bookings_for(phone, self._clock())
@@ -176,8 +197,18 @@ class BookingService:
             raise RuleError(templates.no_slot(starts_at, open_times))
         return slot
 
-    def _has_room(self, slot: Slot, party_size: int) -> bool:
-        return self._repo.seats_taken(slot.id) + party_size <= slot.capacity
+    def _split_by_room(self, start: date, end: date, party_size: int) -> tuple[list[Slot], list[Slot]]:
+        """The future slots on offer that suit the party's size: those with room for it now, and those without."""
+        now = self._clock()
+        slots = [
+            s for s in self._slots_between(start, end) if s.on_offer and s.starts_at > now and party_size <= s.capacity
+        ]
+        bookings = self._repo.active_bookings_by_slot([s.id for s in slots])
+        with_room, full = [], []
+        for slot in slots:
+            seats_taken = sum(b.party_size for b in bookings.get(slot.id, []))
+            (with_room if seats_taken + party_size <= slot.capacity else full).append(slot)
+        return with_room, full
 
     def _confirm(self, slot: Slot, phone: str, party_size: int) -> bool:
         """Book the seats and text the coach. False if the seats are gone."""

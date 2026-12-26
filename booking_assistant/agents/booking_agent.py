@@ -11,7 +11,7 @@ from ..coach_settings import LessonType
 from ..errors import RuleError
 from ..models import Slot
 from ..ports import Repository
-from ..services.booking import BookingService, BookResult
+from ..services.booking import BookingService, BookResult, TakenSlot
 from ..services.swaps import SwapDetails
 from .base import DAY, HISTORY_NOTE, TIME, Tool, ToolAgent, date_context, parse_day, parse_start
 
@@ -41,17 +41,23 @@ information you can look up.
 - When you offer a whole week, cover every day that has open times, one short line per day, so they can choose.
 - Clients can book up to the last date listed below. If they ask for a later date, say that booking isn't open that \
 far ahead yet. Don't call it full.
-- Only offer times that find_open_times returned. Never invent times or availability.
+- Only offer times from open_times. Never invent times or availability.
+- taken_times are lessons other clients hold. Bring one up only when the client asked for that time. Then say it's \
+booked and offer, in one short text, only what its entry allows: a swap if swap_for lists lessons of theirs (say \
+which one they'd trade), the waitlist if it says "can join", or other open times. If they're already on the waitlist, \
+say so. A time in neither list, unless it's their own lesson, can't be booked, so just offer open times.
 - When the client picks a time, repeat the day, time and lesson type (and the number of players for a group) and \
 ask them to confirm. Only call book_lesson after they say yes to those details. The lesson is booked right away \
-and the coach is told, so then just tell them it's booked. If it returns waitlisted, tell them you'll text if a \
-spot opens.
+and the coach is told, so then just tell them it's booked, and add in a few words that they can text you anytime to \
+reschedule, cancel or ask to swap.
+- Waitlist: call book_lesson for a taken time only after they say yes to joining its waitlist. It returns \
+waitlisted: tell them you'll text if a spot opens. Any lesson they already have stays booked.
 - You don't handle payment. If they ask, say they pay the coach the usual way.
 - Before rescheduling or cancelling, check their lessons with my_lessons. Only cancel or reschedule when the \
 client clearly asked for it. If they have more than one lesson and it's unclear which, ask.
 - If they reply yes to a waitlist offer, call accept_waitlist_offer.
-- Swaps: a client can offer one of their lessons for a time another client holds. If they want to move to a time \
-that is taken, you can suggest a swap. Call request_swap only when they clearly want it, because it texts the \
+- Swaps: a client can offer one of their lessons for a time another client holds. Offer one only when \
+find_open_times shows it in swap_for. Call request_swap only when they clearly want it, because it texts the \
 other client right away. Then say their own lesson stays booked while they wait for the answer.
 - When this client received a swap request, call respond_to_swap with their yes or no. If they just say yes and \
 both a waitlist offer and a swap request are open, ask which one they mean. After an accepted swap both clients \
@@ -82,6 +88,13 @@ def slot_view(slot: Slot) -> dict:
         "when": templates.when(slot.starts_at),
         "type": templates.kind(slot),
         "capacity": slot.capacity,
+    }
+
+
+def taken_view(taken: TakenSlot) -> dict:
+    return slot_view(taken.slot) | {
+        "swap_for": [templates.when(s.starts_at) for s in taken.swap_for],
+        "waitlist": taken.waitlist.value,
     }
 
 
@@ -131,8 +144,11 @@ class BookingAgent(ToolAgent):
 
         def find_open_times(start_day: str, end_day: str | None = None, party_size: int = 1) -> dict:
             start = parse_day(start_day)
-            slots = b.open_slots(start, parse_day(end_day) if end_day else start, party_size)
-            return {"open_times": [slot_view(s) for s in slots]}
+            found = b.availability(phone, start, parse_day(end_day) if end_day else start, party_size)
+            return {
+                "open_times": [slot_view(s) for s in found.open],
+                "taken_times": [taken_view(t) for t in found.taken],
+            }
 
         def save_client_name(name: str) -> dict:
             name = " ".join(name.split())
@@ -188,7 +204,8 @@ class BookingAgent(ToolAgent):
             Tool(
                 "find_open_times",
                 "Open lesson times from start_day to end_day (inclusive; one day if end_day "
-                "is omitted) with room for the party. For a week, give its first and last listed dates.",
+                "is omitted) with room for the party, and the times other clients have taken, with what this client can "
+                "do about each. For a week, give its first and last listed dates.",
                 find_open_times,
                 {"start_day": DAY, "end_day": DAY, "party_size": party},
                 ["start_day"],
