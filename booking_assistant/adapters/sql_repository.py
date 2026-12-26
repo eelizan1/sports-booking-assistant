@@ -206,6 +206,15 @@ class SqlRepository:
                 by_slot.setdefault(row.slot_id, []).append(_booking(row))
             return by_slot
 
+    def cancelled_counts(self, slot_ids: list[int]) -> dict[int, int]:
+        with self._session() as s:
+            rows = s.execute(
+                select(BookingRow.slot_id, func.count())
+                .where(BookingRow.slot_id.in_(slot_ids), BookingRow.status == BookingStatus.CANCELLED.value)
+                .group_by(BookingRow.slot_id)
+            )
+            return {slot_id: count for slot_id, count in rows}
+
     def upcoming_bookings_for(self, phone: str, now: datetime) -> list[Booking]:
         with self._session() as s:
             rows = s.scalars(

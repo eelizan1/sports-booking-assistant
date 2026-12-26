@@ -125,6 +125,8 @@ def test_dashboard_shows_slots_with_their_clients(signed_in):
     slot = shown(client, at)
     assert (slot["state"], slot["seats_taken"], slot["capacity"], slot["group"]) == ("full", 1, 1, False)
     assert slot["clients"] == [{"phone": ALICE, "name": "Alice", "players": 1}] and slot["waiting"] == 1
+    client.booking_app.booking.cancel(ALICE)
+    assert shown(client, at)["cancellations"] == 1
     data = client.get("/api/dashboard").json()
     assert data["coach_phone"] == COACH and {"phone": BOB, "name": "Bob"} in data["clients"]
 

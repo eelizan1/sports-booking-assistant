@@ -14,6 +14,7 @@ class SlotView:
     slot: Slot
     bookings: list[Booking]
     waiting: int
+    cancellations: int = 0  # bookings that were cancelled, by the client or for rain
 
     @property
     def seats_taken(self) -> int:
@@ -41,7 +42,8 @@ class CalendarService:
         ids = [s.id for s in slots]
         bookings = self._repo.active_bookings_by_slot(ids)
         waiting = self._repo.waiting_counts(ids)
-        return [SlotView(s, bookings.get(s.id, []), waiting.get(s.id, 0)) for s in slots]
+        cancelled = self._repo.cancelled_counts(ids)
+        return [SlotView(s, bookings.get(s.id, []), waiting.get(s.id, 0), cancelled.get(s.id, 0)) for s in slots]
 
 
 def week_of(day: date) -> list[date]:

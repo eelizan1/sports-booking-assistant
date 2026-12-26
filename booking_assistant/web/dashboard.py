@@ -67,6 +67,7 @@ def dashboard_data(booking_app: App) -> DashboardOut:
                     SlotClientOut(phone=b.phone, name=names.get(b.phone), players=b.party_size) for b in v.bookings
                 ],
                 waiting=v.waiting,
+                cancellations=v.cancellations,
             )
             for v in booking_app.calendar.views(first, last)
         ],

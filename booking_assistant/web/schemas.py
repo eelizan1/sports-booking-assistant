@@ -59,6 +59,7 @@ class SlotOut(BaseModel):
     state: Literal["open", "booked", "full", "cancelled"]
     clients: list[SlotClientOut]
     waiting: int
+    cancellations: int
 
 
 class SwapOut(BaseModel):

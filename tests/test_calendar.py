@@ -36,3 +36,4 @@ def test_views_carry_bookings_and_waitlists(repo):
     assert len(views) == 5  # that day only
     assert [b.phone for b in views[SLOT.starts_at].bookings] == [ALICE] and views[SLOT.starts_at].waiting == 1
     assert [b.phone for b in views[GROUP.starts_at].bookings] == [CARA] and views[GROUP.starts_at].seats_taken == 3
+    assert views[GROUP.starts_at].cancellations == 1 and views[SLOT.starts_at].cancellations == 0
