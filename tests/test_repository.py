@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import create_engine, text
 
 from booking_assistant.adapters.sql_repository import SqlRepository
+from booking_assistant.coach_settings import LessonType
 from booking_assistant.models import BookingStatus, SwapStatus
 from tests.conftest import ALICE, BOB, CARA, NOW
 
@@ -52,7 +53,9 @@ def test_swap_is_refused_if_a_new_booking_took_the_seats_it_needs(repo):
 def test_database_with_payment_holds_still_opens(tmp_path):
     """A held spot becomes a booking and an expired hold a cancelled one."""
     url = f"sqlite:///{tmp_path / 'old.db'}"
-    SqlRepository(url).ensure_slots([(SAT_6PM, 4)])
+    SqlRepository(url).sync_slots(
+        NOW, {SAT_6PM: LessonType(id="group", name="Group lesson", capacity=4)}, lambda slot, _: slot
+    )
     with create_engine(url).begin() as conn:
         conn.execute(text("ALTER TABLE bookings ADD COLUMN hold_expires_at DATETIME"))
         for n, status in enumerate(["held", "expired", "confirmed", "cancelled"], start=1):

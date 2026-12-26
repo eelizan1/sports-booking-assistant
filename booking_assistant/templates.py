@@ -12,7 +12,9 @@ def when(value: datetime) -> str:
 
 
 def kind(slot: Slot) -> str:
-    return "group lesson" if slot.is_group else "private lesson"
+    """The lesson type inside a sentence: "Private lesson" loses its capital, "Cardio Tennis" and "VIP" keep theirs."""
+    name = slot.type_name
+    return name if any(c.isupper() for c in name[1:]) else name.lower()
 
 
 HELP = "Text to book, reschedule or cancel a lesson, for example 'anything open this Friday?'"

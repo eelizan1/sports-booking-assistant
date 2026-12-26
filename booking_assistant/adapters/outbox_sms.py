@@ -1,4 +1,4 @@
-"""Demo SMS sender: writes outgoing texts to the messages table for Streamlit to show.
+"""Demo SMS sender: writes outgoing texts to the messages table for the dashboard to show.
 
 Swap for a Twilio adapter with the same send() method to text real phones.
 """

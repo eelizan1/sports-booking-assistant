@@ -6,7 +6,7 @@ import pytest
 
 from booking_assistant.errors import RuleError
 from booking_assistant.models import BookingStatus
-from tests.conftest import ALICE, BOB, CARA, COACH
+from tests.conftest import ALICE, BOB, CARA, COACH, NOW
 
 SAT_9 = datetime(2026, 12, 19, 9)
 SAT_6PM = datetime(2026, 12, 19, 18)
@@ -24,7 +24,7 @@ def test_open_slots_for_a_day(booking):
 def test_book_confirms_at_once_and_texts_the_coach(booking, repo):
     repo.set_client_name(ALICE, "Alice Ng")
     assert booking.book(ALICE, SAT_9, 1).status == "confirmed"
-    assert repo.get_booking(1).status == BookingStatus.CONFIRMED
+    assert [b.status for b in repo.upcoming_bookings_for(ALICE, NOW)] == [BookingStatus.CONFIRMED]
     assert [m.body for m in repo.conversation(COACH)] == [
         "New booking: Alice Ng, private lesson on Sat Dec 19, 9:00 AM."
     ]

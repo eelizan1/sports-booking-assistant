@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Protocol
 
+from .coach_settings import CoachSettings, LessonType
 from .models import (
     Booking,
     BookingStatus,
@@ -24,8 +26,19 @@ class ClientRepository(Protocol):
     def list_clients(self) -> list[Client]: ...
 
 
+class CoachSettingsRepository(Protocol):
+    def load_coach_settings(self) -> CoachSettings | None:
+        """None until the coach saves for the first time."""
+
+    def save_coach_settings(self, settings: CoachSettings) -> None: ...
+
+
 class SlotRepository(Protocol):
-    def ensure_slots(self, slots: list[tuple[datetime, int]]) -> None: ...
+    def sync_slots(
+        self, now: datetime, planned: dict[datetime, LessonType], revise: Callable[[Slot, int], Slot]
+    ) -> None:
+        """Add the planned slots that don't exist yet, and store what revise(slot, seats taken) makes of the others."""
+
     def get_slot(self, slot_id: int) -> Slot: ...
     def slot_at(self, starts_at: datetime) -> Slot | None: ...
     def list_slots(self, start: datetime, end: datetime) -> list[Slot]: ...
@@ -43,12 +56,19 @@ class BookingRepository(Protocol):
 
     def seats_taken(self, slot_id: int) -> int: ...
     def active_bookings_for_slot(self, slot_id: int) -> list[Booking]: ...
+    def active_bookings_by_slot(self, slot_ids: list[int]) -> dict[int, list[Booking]]: ...
+    def cancelled_counts(self, slot_ids: list[int]) -> dict[int, int]:
+        """How many bookings of each slot were cancelled. Slots without any are left out."""
+
     def upcoming_bookings_for(self, phone: str, now: datetime) -> list[Booking]: ...
 
 
 class WaitlistRepository(Protocol):
     def add_entry(self, slot_id: int, phone: str, party_size: int) -> WaitlistEntry: ...
     def waiting_entries(self, slot_id: int) -> list[WaitlistEntry]: ...
+    def waiting_counts(self, slot_ids: list[int]) -> dict[int, int]:
+        """How many clients wait for each slot. Slots nobody waits for are left out."""
+
     def offered_entry_for(self, phone: str) -> WaitlistEntry | None: ...
     def set_entry_status(self, entry_id: int, status: WaitlistStatus) -> None: ...
 
@@ -71,7 +91,14 @@ class MessageLog(Protocol):
 
 
 class Repository(
-    ClientRepository, SlotRepository, BookingRepository, WaitlistRepository, SwapRepository, MessageLog, Protocol
+    ClientRepository,
+    CoachSettingsRepository,
+    SlotRepository,
+    BookingRepository,
+    WaitlistRepository,
+    SwapRepository,
+    MessageLog,
+    Protocol,
 ):
     """Everything the app stores. One Postgres class implements it."""
 

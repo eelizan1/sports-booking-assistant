@@ -22,14 +22,25 @@ class ClientRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class CoachSettingsRow(Base):
+    """One row: the coach's settings as JSON, always read and written whole."""
+
+    __tablename__ = "coach_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data: Mapped[str] = mapped_column(Text)
+
+
 class SlotRow(Base):
-    """A coach-set lesson time. capacity 1 = private lesson, 2-4 = group."""
+    """A lesson time. capacity 1 = private lesson, more = group. The type is null in databases from older versions."""
 
     __tablename__ = "slots"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     starts_at: Mapped[datetime] = mapped_column(DateTime, unique=True)
     capacity: Mapped[int] = mapped_column(Integer)
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
+    type_id: Mapped[str | None] = mapped_column(String(40))
+    type_name: Mapped[str | None] = mapped_column(String(40))
+    off_schedule: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class BookingRow(Base):
@@ -75,7 +86,6 @@ class MessageRow(Base):
     phone: Mapped[str] = mapped_column(String(20))
     direction: Mapped[str] = mapped_column(String(3))
     body: Mapped[str] = mapped_column(Text)
-    # Local time, like the rest of the app (the database's now() would be UTC on SQLite).
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime)  # the coach's local time, like the rest of the app
     author: Mapped[str | None] = mapped_column(String(10))  # outgoing only: "agent" or "system"
     tools_used: Mapped[str | None] = mapped_column(Text)  # what the agent looked up before replying

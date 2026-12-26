@@ -38,6 +38,13 @@ class Slot:
     starts_at: datetime
     capacity: int
     cancelled: bool = False
+    type_id: str = "private"
+    type_name: str = "Private lesson"
+    off_schedule: bool = False  # no longer in the coach's hours: takes no new bookings, but keeps those it has
+
+    @property
+    def on_offer(self) -> bool:
+        return not self.cancelled and not self.off_schedule
 
     @property
     def is_group(self) -> bool:
@@ -77,6 +84,7 @@ class SwapRequest:
 
 @dataclass
 class Message:
+    id: int
     phone: str
     direction: Literal["in", "out"]
     body: str

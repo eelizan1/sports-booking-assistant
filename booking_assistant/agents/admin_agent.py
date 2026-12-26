@@ -7,7 +7,6 @@ from datetime import date, datetime
 import anthropic
 
 from .. import templates
-from ..config import Settings
 from ..errors import RuleError
 from ..ports import Repository
 from ..services.booking import BookingService
@@ -43,12 +42,10 @@ class AdminAgent(ToolAgent):
         effort: str,
         repo: Repository,
         booking: BookingService,
-        settings: Settings,
     ):
         super().__init__(client, model, effort, repo)
         self._repo = repo
         self._booking = booking
-        self._settings = settings
         self._pending: dict[str, tuple[date, date, int]] = {}  # phone -> cancellation awaiting a yes
         self._turn = 0
 
@@ -58,7 +55,7 @@ class AdminAgent(ToolAgent):
 
     def system_prompt(self, phone: str, now: datetime) -> str:
         return SYSTEM_PROMPT.format(
-            history_note=HISTORY_NOTE, date_context=date_context(now, self._settings.days_ahead)
+            history_note=HISTORY_NOTE, date_context=date_context(now, self._booking.coach_settings().days_ahead)
         )
 
     def tools(self, phone: str, now: datetime) -> list[Tool]:

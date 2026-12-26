@@ -1,4 +1,4 @@
-# Sports Booking Assistant
+# Sports Booking Service
 
 An AI assistant that runs a tennis and pickleball coach's lesson bookings over text message.
 
@@ -7,38 +7,23 @@ lesson is booked right away. The coach texts the same number to check the schedu
 day, and gets a text the moment a booking is made, moved, swapped or cancelled. When someone cancels, the
 freed spot is offered to the waitlist. Payment is not handled here: the coach uses a separate system for it.
 
-This is a proof of concept. A Streamlit app stands in for the phone (a text simulator) and the
-coach's dashboard.
+This is a proof of concept. This repository holds the agents, the booking rules and a FastAPI server. The coach's
+dashboard, with a text simulator that stands in for the phone, is a React app in the `sports-booking-ui` repository.
 
 <p align="center"><img src="docs/images/phone-texts.png" alt="A client booking a lesson by text, and the coach getting alerts and rain-cancelling a day" width="720"></p>
-
-## Screenshots
-
-**Text simulator.** Text as any client, the coach or a new number. The agent replies like a person.
-
-![Text simulator: a client books a Friday lesson](docs/images/text-simulator.png)
-
-**Coach view.** Automatic alerts for new and changed bookings, and schedule questions in plain English.
-
-![Coach conversation with booking alerts and a weekly summary](docs/images/coach.png)
-
-**Calendar.** The week at a glance, color-coded by status.
-
-![Weekly calendar of lesson slots](docs/images/calendar.png)
-
-**Bookings.** Every upcoming slot with seats, clients and waitlist, filterable by status.
-
-![Bookings table](docs/images/bookings.png)
 
 ## Features
 
 - **Natural conversations.** Two Claude agents with tools: a booking agent for clients and an admin agent
   for the coach. "Can I get a lesson this Friday?" or "anything upcoming?" work without fixed commands.
 - **Helps clients find a time.** A client who asks to book without a date is asked if they have one in mind. If
-  not, the assistant offers the rest of this week, and any other week they ask for, up to 4 weeks ahead.
+  not, the assistant offers the rest of this week, and any other week they ask for, up to 4 weeks ahead (the coach can change that).
 - **Rules live in code.** The agents decide what to say. `BookingService` decides every slot, seat
   and waitlist spot. When a rule says no, the reason goes back to the agent so it can explain.
-- **Private lessons and groups.** 1-on-1 lessons and group sessions for up to 4 players, with a waitlist.
+- **Private lessons and groups.** 1-on-1 lessons and group sessions, with a waitlist. The coach can rename, resize, add
+  and remove lesson types.
+- **The coach sets the schedule.** Weekly hours, days off, lesson types and booking rules are edited on the dashboard's
+  Settings page and apply right away. A booked lesson outside the new hours stays booked but takes nobody new.
 - **Instant booking.** The assistant repeats the details, the client says yes, and the lesson is booked. The
   free-seat check and the booking are one locked step, so two clients can't both get the last seat.
 - **Lesson swaps.** A client can offer their lesson for a time another client holds. The other client replies
@@ -48,7 +33,7 @@ coach's dashboard.
 - **Coach alerts.** The coach is texted as soon as a client books, reschedules, swaps or cancels.
 - **Rain cancels.** The coach says "rain cancel Saturday", sees what would be cancelled, confirms in a
   second text, and every client booked that day is told.
-- **Demo UI.** Text simulator (text as the coach, any client or a brand-new number), a weekly calendar with
+- **Dashboard.** Text simulator (text as the coach, any client or a brand-new number), a weekly calendar with
   color-coded status, a bookings table and a list of swap requests.
 
 ## Quick start
@@ -57,10 +42,13 @@ Requires Python 3.10+ and an [Anthropic API key](https://console.anthropic.com/)
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env        # then add your ANTHROPIC_API_KEY
-streamlit run app.py
+uvicorn main:app --reload
 ```
+
+The API is now on http://localhost:8000. Start the dashboard from the `sports-booking-ui` folder with `npm install` and
+`npm run dev`, open http://localhost:5173 and sign in with the password `booking`.
 
 On first start the app creates `booking.db` (SQLite), the coach's open slots for the next 4 weeks and
 four demo clients. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
@@ -74,13 +62,16 @@ four demo clients. To use PostgreSQL instead, set `DATABASE_URL` in `.env`.
 | `BOOKING_EFFORT` | `medium` | Effort level (`low`, `medium`, `high`) |
 | `DATABASE_URL` | SQLite file `booking.db` | Any SQLAlchemy URL, for example `postgresql://localhost/booking` |
 | `COACH_PHONE` | `+15550000000` | Texts from this number go to the admin agent |
+| `TIMEZONE` | `America/New_York` | The coach's time zone |
+| `APP_PASSWORD` | `booking`, on your own computer only | The dashboard's password. A hosted app needs one of 10 or more characters |
+| `ENABLE_TEST_TOOLS` | on locally, off when hosted | Text simulator, demo clients and the reset button |
 
-Coach hours, how far ahead clients can book, group size, waitlist size, swap expiry and the booking threshold are in
-`booking_assistant/config.py`.
+The schedule and booking rules are not variables: the coach edits them on the Settings page. They are stored in the
+database, and what a new database starts with is in `booking_assistant/coach_settings.py`.
 
 ## Demo script
 
-Open the **Text simulator** tab, choose who is texting, and type the way a real person would.
+Open the **Text simulator** page, choose who is texting, and type the way a real person would.
 
 1. **Book.** As Alice: "I want to book a session this Friday". Pick a time, then say yes when the assistant
    repeats the details. The coach gets a "New booking" text right then.
@@ -89,8 +80,8 @@ Open the **Text simulator** tab, choose who is texting, and type the way a real 
    offered the spot. As Bob: "yes".
 4. **Reschedule.** As Bob: "can we move it to Sunday at 10?"
 5. **Swap.** Book a private lesson as Cara and another as Dan, both at least two days out. As Cara: "can I swap
-   with whoever has" Dan's time. As Dan: "yes". Both are texted, and so is the coach. The **Swaps** tab lists
-   every request, and **Expire all swap requests now** in the sidebar demos the expiry.
+   with whoever has" Dan's time. As Dan: "yes". Both are texted, and so is the coach. The **Swaps** page lists
+   every request, and its **Expire all requests** button demos the expiry.
 6. **Coach schedule.** As the coach: "any upcoming bookings?"
 7. **Rain cancel.** As the coach: "rain cancel Saturday", then "yes".
 8. **New client.** Choose "New client number" and text from any number. The agent asks for a name before
@@ -102,10 +93,11 @@ their own.
 ## Architecture
 
 ```
-app.py                      Streamlit UI: text simulator, calendar, bookings, swaps
+main.py                     starts the API (uvicorn main:app)
 booking_assistant/
   bootstrap.py              composition root: wires adapters, services, agents and router
   config.py                 settings from the environment
+  coach_settings.py         what the coach decides: lesson types, weekly hours, days off, booking rules
   models.py                 Client, Slot, Booking, WaitlistEntry, SwapRequest, Message
   ports.py                  Protocols the services depend on (repository, SMS)
   router.py                 coach's number -> admin agent, any other number -> booking agent
@@ -118,14 +110,20 @@ booking_assistant/
     waitlist.py             join the waitlist and offer freed spots
     swaps.py                request, accept, decline and expire lesson swaps
     clients.py              client name lookup
-    schedule.py             coach hours -> slots
+    schedule.py             keeps the slots in line with the coach's settings
+    calendar.py             every slot with its bookings, waitlist and state
   adapters/
     orm.py                  SQLAlchemy tables
     sql_repository.py       repository for SQLite or PostgreSQL
     outbox_sms.py           "sends" texts by saving them (shown in the simulator)
   templates.py              texts the system sends on its own
-  ui/                       calendar rendering and theme
-tests/                      booking rules, agents (with a scripted fake Claude), storage and calendar
+  web/
+    app.py                  FastAPI server and health check
+    dashboard.py            the /api routes
+    schemas.py              what the API accepts and returns
+    auth.py                 sign-in: one password and a signed cookie
+docs/railway.md             how to deploy both repositories to Railway
+tests/                      booking rules, agents (with a scripted fake Claude), storage, calendar and API
 ```
 
 How a text is handled:
@@ -137,7 +135,29 @@ How a text is handled:
    and calls tools until it has an answer. Tools call `BookingService`.
 4. The reply is saved and sent back.
 
-There are no background jobs. Swap requests expire on the next text or page refresh.
+There are no background jobs. Swap requests expire, and each new day's slots are added, on the next text or page
+refresh.
+
+## API
+
+Every `/api` route except `session`, `login` and `logout` needs the sign-in cookie, and all of them need the header
+`X-Booking-App: 1`. Errors are `{"error": code}`. Times are the coach's local time, without an offset.
+
+| Route | What it does |
+| --- | --- |
+| `GET /healthz` | Health check |
+| `GET /api/session`, `POST /api/login`, `POST /api/logout` | Sign-in |
+| `GET /api/dashboard` | Clients, slots and swap requests, read in one go |
+| `GET /api/conversations/{phone}` | One phone's texts |
+| `GET /api/settings`, `POST /api/settings` | The coach's settings, read and replaced as a whole |
+| `POST /api/test/text` | Text the assistant as any number, answered once it has replied |
+| `POST /api/test/expire-swaps`, `POST /api/test/reset` | Demo controls |
+
+The `/api/test` routes only exist when `ENABLE_TEST_TOOLS` is on.
+
+## Deploy
+
+See [docs/railway.md](docs/railway.md).
 
 A database from the earlier version with payment holds still works: on start, held spots become bookings and
 expired holds become cancelled.

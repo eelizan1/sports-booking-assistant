@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from .. import templates
-from ..config import Settings
+from ..coach_settings import CoachSettings
 from ..errors import RuleError
 from ..models import Booking, BookingStatus, Slot, WaitlistStatus
 from ..ports import Repository, SmsSender
@@ -40,24 +40,26 @@ class BookingService:
         waitlist: WaitlistService,
         swaps: SwapService,
         sms: SmsSender,
-        settings: Settings,
+        coach_phone: str,
+        coach_settings: Callable[[], CoachSettings],
         clock: Callable[[], datetime] = datetime.now,
     ):
         self._repo = repo
         self._waitlist = waitlist
         self._swaps = swaps
         self._sms = sms
-        self._settings = settings
+        self._coach_phone = coach_phone
+        self.coach_settings = coach_settings
         self._clock = clock
 
     # ---- lookups ----------------------------------------------------------
 
     def open_slots(self, start: date, end: date, party_size: int = 1) -> list[Slot]:
-        """Future, not cancelled, and with room for the party."""
+        """Future, on offer, and with room for the party."""
         return [
             s
             for s in self._slots_between(start, end)
-            if not s.cancelled and s.starts_at > self._clock() and self._has_room(s, party_size)
+            if s.on_offer and s.starts_at > self._clock() and self._has_room(s, party_size)
         ]
 
     def upcoming(self, phone: str) -> list[tuple[Booking, Slot]]:
@@ -169,7 +171,7 @@ class BookingService:
 
     def _bookable_slot(self, starts_at: datetime) -> Slot:
         slot = self._repo.slot_at(starts_at)
-        if slot is None or slot.cancelled or starts_at <= self._clock():
+        if slot is None or not slot.on_offer or starts_at <= self._clock():
             open_times = self.open_slots(starts_at.date(), starts_at.date())
             raise RuleError(templates.no_slot(starts_at, open_times))
         return slot
@@ -185,7 +187,7 @@ class BookingService:
         return True
 
     def _notify_coach(self, text: str) -> None:
-        self._sms.send(self._settings.coach_phone, text)
+        self._sms.send(self._coach_phone, text)
 
     def _client_name(self, phone: str) -> str:
         return client_name(self._repo, phone)

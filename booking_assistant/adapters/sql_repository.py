@@ -5,13 +5,14 @@ Implements every repository Protocol in ports.py.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import create_engine, func, inspect, select, text, update
+from sqlalchemy import create_engine, delete, func, inspect, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from ..coach_settings import GROUP, PRIVATE, CoachSettings, LessonType
 from ..models import (
     Booking,
     BookingStatus,
@@ -23,9 +24,10 @@ from ..models import (
     WaitlistEntry,
     WaitlistStatus,
 )
-from .orm import Base, BookingRow, ClientRow, MessageRow, SlotRow, SwapRow, WaitlistRow
+from .orm import Base, BookingRow, ClientRow, CoachSettingsRow, MessageRow, SlotRow, SwapRow, WaitlistRow
 
 CONFIRMED = BookingStatus.CONFIRMED.value
+SETTINGS_ID = 1
 
 
 def normalize_url(url: str) -> str:
@@ -37,7 +39,16 @@ def normalize_url(url: str) -> str:
 
 
 def _slot(row: SlotRow) -> Slot:
-    return Slot(row.id, row.starts_at, row.capacity, row.cancelled)
+    group = row.capacity > 1
+    return Slot(
+        row.id,
+        row.starts_at,
+        row.capacity,
+        row.cancelled,
+        row.type_id or (GROUP if group else PRIVATE),
+        row.type_name or ("Group lesson" if group else "Private lesson"),
+        bool(row.off_schedule),
+    )
 
 
 def _booking(row: BookingRow) -> Booking:
@@ -61,7 +72,8 @@ def _swap(row: SwapRow) -> SwapRequest:
 
 
 class SqlRepository:
-    def __init__(self, database_url: str):
+    def __init__(self, database_url: str, clock: Callable[[], datetime] = datetime.now):
+        self._clock = clock
         url = normalize_url(database_url)
         connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
         self._engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
@@ -93,8 +105,10 @@ class SqlRepository:
             yield session
 
     def reset(self) -> None:
-        Base.metadata.drop_all(self._engine)
-        Base.metadata.create_all(self._engine)
+        """Delete every row in one step, so the dashboard can keep reading meanwhile."""
+        with self._session() as s:
+            for table in reversed(Base.metadata.sorted_tables):
+                s.execute(delete(table))
 
     # ---- clients --------------------------------------------------------
 
@@ -116,12 +130,46 @@ class SqlRepository:
         with self._session() as s:
             return [Client(r.phone, r.name) for r in s.scalars(select(ClientRow).order_by(ClientRow.id))]
 
+    # ---- the coach's settings --------------------------------------------
+
+    def load_coach_settings(self) -> CoachSettings | None:
+        with self._session() as s:
+            row = s.get(CoachSettingsRow, SETTINGS_ID)
+            return CoachSettings.model_validate_json(row.data) if row else None
+
+    def save_coach_settings(self, settings: CoachSettings) -> None:
+        with self._session() as s:
+            s.merge(CoachSettingsRow(id=SETTINGS_ID, data=settings.model_dump_json()))
+
     # ---- slots ----------------------------------------------------------
 
-    def ensure_slots(self, slots: list[tuple[datetime, int]]) -> None:
+    def sync_slots(
+        self, now: datetime, planned: dict[datetime, LessonType], revise: Callable[[Slot, int], Slot]
+    ) -> None:
         with self._session() as s:
-            existing = set(s.scalars(select(SlotRow.starts_at)))
-            s.add_all(SlotRow(starts_at=at, capacity=cap) for at, cap in slots if at not in existing)
+            rows = s.scalars(select(SlotRow).where(SlotRow.starts_at > now).order_by(SlotRow.id)).all()
+            taken = self._seats_by_slot(s, now)
+            for row in rows:
+                slot = _slot(row)
+                if revise(slot, taken.get(slot.id, 0)) != slot:
+                    self._revise(s, slot, revise)
+            existing = {row.starts_at for row in rows}
+            s.add_all(
+                SlotRow(starts_at=at, capacity=t.capacity, cancelled=False, type_id=t.id, type_name=t.name)
+                for at, t in planned.items()
+                if at > now and at not in existing
+            )
+
+    def _revise(self, s: Session, slot: Slot, revise: Callable[[Slot, int], Slot]) -> None:
+        """Count the seats again under the lock, in case someone just booked."""
+        if not self._lock_slot(s, slot.id):
+            return
+        new = revise(slot, self._seats_taken(s, slot.id))
+        s.execute(
+            update(SlotRow)
+            .where(SlotRow.id == slot.id)
+            .values(capacity=new.capacity, type_id=new.type_id, type_name=new.type_name, off_schedule=new.off_schedule)
+        )
 
     def get_slot(self, slot_id: int) -> Slot:
         with self._session() as s:
@@ -191,6 +239,27 @@ class SqlRepository:
             )
             return [_booking(r) for r in rows]
 
+    def active_bookings_by_slot(self, slot_ids: list[int]) -> dict[int, list[Booking]]:
+        with self._session() as s:
+            rows = s.scalars(
+                select(BookingRow)
+                .where(BookingRow.slot_id.in_(slot_ids), BookingRow.status == CONFIRMED)
+                .order_by(BookingRow.id)
+            )
+            by_slot: dict[int, list[Booking]] = {}
+            for row in rows:
+                by_slot.setdefault(row.slot_id, []).append(_booking(row))
+            return by_slot
+
+    def cancelled_counts(self, slot_ids: list[int]) -> dict[int, int]:
+        with self._session() as s:
+            rows = s.execute(
+                select(BookingRow.slot_id, func.count())
+                .where(BookingRow.slot_id.in_(slot_ids), BookingRow.status == BookingStatus.CANCELLED.value)
+                .group_by(BookingRow.slot_id)
+            )
+            return {slot_id: count for slot_id, count in rows}
+
     def upcoming_bookings_for(self, phone: str, now: datetime) -> list[Booking]:
         with self._session() as s:
             rows = s.scalars(
@@ -210,6 +279,16 @@ class SqlRepository:
         )
 
     @staticmethod
+    def _seats_by_slot(s: Session, after: datetime) -> dict[int, int]:
+        rows = s.execute(
+            select(BookingRow.slot_id, func.sum(BookingRow.party_size))
+            .join(SlotRow, SlotRow.id == BookingRow.slot_id)
+            .where(BookingRow.status == CONFIRMED, SlotRow.starts_at > after)
+            .group_by(BookingRow.slot_id)
+        )
+        return {slot_id: seats for slot_id, seats in rows}
+
+    @staticmethod
     def _lock_slot(s: Session, slot_id: int) -> bool:
         """Lock the slot until the transaction ends, so two clients can't both take the last seat.
 
@@ -219,10 +298,11 @@ class SqlRepository:
         return s.execute(update(SlotRow).where(*slot).values(capacity=SlotRow.capacity)).rowcount == 1
 
     def _lock_with_room(self, s: Session, slot_id: int, party_size: int) -> bool:
-        return (
-            self._lock_slot(s, slot_id)
-            and self._seats_taken(s, slot_id) + party_size <= s.get_one(SlotRow, slot_id).capacity
-        )
+        """Lock the slot and check that a new booking fits. A slot taken out of the schedule has no room."""
+        if not self._lock_slot(s, slot_id):
+            return False
+        slot = s.get_one(SlotRow, slot_id, populate_existing=True)
+        return not slot.off_schedule and self._seats_taken(s, slot_id) + party_size <= slot.capacity
 
     # ---- waitlist -------------------------------------------------------
 
@@ -241,6 +321,15 @@ class SqlRepository:
                 .order_by(WaitlistRow.id)
             )
             return [_entry(r) for r in rows]
+
+    def waiting_counts(self, slot_ids: list[int]) -> dict[int, int]:
+        with self._session() as s:
+            rows = s.execute(
+                select(WaitlistRow.slot_id, func.count())
+                .where(WaitlistRow.slot_id.in_(slot_ids), WaitlistRow.status == WaitlistStatus.WAITING.value)
+                .group_by(WaitlistRow.slot_id)
+            )
+            return {slot_id: count for slot_id, count in rows}
 
     def offered_entry_for(self, phone: str) -> WaitlistEntry | None:
         with self._session() as s:
@@ -313,9 +402,18 @@ class SqlRepository:
         self, phone: str, direction: str, body: str, author: str | None = None, tools_used: str | None = None
     ) -> None:
         with self._session() as s:
-            s.add(MessageRow(phone=phone, direction=direction, body=body, author=author, tools_used=tools_used))
+            s.add(
+                MessageRow(
+                    phone=phone,
+                    direction=direction,
+                    body=body,
+                    created_at=self._clock(),
+                    author=author,
+                    tools_used=tools_used,
+                )
+            )
 
     def conversation(self, phone: str) -> list[Message]:
         with self._session() as s:
             rows = s.scalars(select(MessageRow).where(MessageRow.phone == phone).order_by(MessageRow.id))
-            return [Message(r.phone, r.direction, r.body, r.created_at, r.author, r.tools_used) for r in rows]
+            return [Message(r.id, r.phone, r.direction, r.body, r.created_at, r.author, r.tools_used) for r in rows]

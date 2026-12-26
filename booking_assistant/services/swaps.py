@@ -1,7 +1,7 @@
 """Swap rules: a client offers their booked slot for one another client holds, and that client says yes or no.
 
 No coach approval: a yes exchanges the two slots at once. A request expires after swap_expiry_hours, when either
-lesson gets within booking_threshold_hours, or when a change to either lesson makes the swap impossible.
+lesson gets within swap_cutoff_hours, or when a change to either lesson makes the swap impossible.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .. import templates
-from ..config import Settings
+from ..coach_settings import CoachSettings
 from ..errors import RuleError
 from ..models import Booking, BookingStatus, Slot, SwapRequest, SwapStatus
 from ..ports import Repository, SmsSender
@@ -34,13 +34,15 @@ class SwapService:
         repo: Repository,
         waitlist: WaitlistService,
         sms: SmsSender,
-        settings: Settings,
+        coach_phone: str,
+        coach_settings: Callable[[], CoachSettings],
         clock: Callable[[], datetime] = datetime.now,
     ):
         self._repo = repo
         self._waitlist = waitlist
         self._sms = sms
-        self._settings = settings
+        self._coach_phone = coach_phone
+        self._coach_settings = coach_settings
         self._clock = clock
 
     # ---- lookups ----------------------------------------------------------
@@ -58,11 +60,14 @@ class SwapService:
     def request(self, offered: Booking, wanted_slot: Slot) -> SwapDetails:
         """Ask the client who holds wanted_slot to trade it for the offered booking's slot."""
         offered_slot = self._repo.get_slot(offered.slot_id)
-        if offered_slot.is_group != wanted_slot.is_group:
-            raise RuleError("Only lessons of the same type can be swapped: private for private, group for group.")
+        if offered_slot.type_id != wanted_slot.type_id:
+            raise RuleError(
+                f"Only lessons of the same type can be swapped, and these are a {templates.kind(offered_slot)} "
+                f"and a {templates.kind(wanted_slot)}."
+            )
         expires_at = self._expiry(offered_slot, wanted_slot)
         if expires_at <= self._clock():
-            hours = self._settings.booking_threshold_hours
+            hours = self._coach_settings().swap_cutoff_hours
             raise RuleError(f"Swaps close {hours} hours before a lesson, and one of these lessons is too soon.")
         if self._has_pending(offered):
             raise RuleError(f"The lesson on {templates.when(offered_slot.starts_at)} already has an open swap request.")
@@ -104,16 +109,17 @@ class SwapService:
         self._sms.send(details.requester, templates.swap_confirmed(offered, wanted))
         self._sms.send(details.holder, templates.swap_confirmed(wanted, offered))
         requester, holder = (client_name(self._repo, p) for p in (details.requester, details.holder))
-        self._sms.send(self._settings.coach_phone, templates.coach_swapped(requester, offered, holder, wanted))
+        self._sms.send(self._coach_phone, templates.coach_swapped(requester, offered, holder, wanted))
         self._waitlist.leave(wanted, details.requester)
         self._waitlist.leave(offered, details.holder)
         for slot in (offered, wanted):  # groups: a smaller party may have left seats free
             self._waitlist.offer_freed_seats(slot)
 
     def _expiry(self, *slots: Slot) -> datetime:
-        threshold = timedelta(hours=self._settings.booking_threshold_hours)
-        answer_by = self._clock() + timedelta(hours=self._settings.swap_expiry_hours)
-        return min(answer_by, *(s.starts_at - threshold for s in slots))
+        settings = self._coach_settings()
+        cutoff = timedelta(hours=settings.swap_cutoff_hours)
+        answer_by = self._clock() + timedelta(hours=settings.swap_expiry_hours)
+        return min(answer_by, *(s.starts_at - cutoff for s in slots))
 
     def _choose_holder(self, offered: Booking, wanted_slot: Slot) -> Booking:
         """The first booking in the slot that can swap. A group has several, so one no doesn't end it."""

@@ -15,8 +15,8 @@ def make_router(fake, repo, booking, settings, clock):
     for name, phone in settings.demo_clients:
         repo.set_client_name(phone, name)
     return MessageRouter(
-        BookingAgent(fake, "claude-opus-5-5", "medium", repo, booking, settings),
-        AdminAgent(fake, "claude-opus-5-5", "medium", repo, booking, settings),
+        BookingAgent(fake, "claude-opus-5-5", "medium", repo, booking),
+        AdminAgent(fake, "claude-opus-5-5", "medium", repo, booking),
         booking,
         FakeSms(repo),
         repo,
@@ -85,9 +85,9 @@ def test_dates_are_grouped_by_week():
     assert date_context(datetime(2026, 12, 20, 7), 28).splitlines()[1] == "- This week: 2026-12-20 Sunday"
 
 
-def test_every_date_the_agent_sees_has_slots(booking, settings, clock):
+def test_every_date_the_agent_sees_has_slots(booking, clock):
     last_day = date(2027, 1, 13)
-    assert f"{last_day}" in date_context(clock(), settings.days_ahead)
+    assert f"{last_day}" in date_context(clock(), booking.coach_settings().days_ahead)
     assert booking.open_slots(last_day, last_day)
     assert not booking.open_slots(date(2027, 1, 14), date(2027, 1, 31))
 

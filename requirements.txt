@@ -1,8 +1,9 @@
 anthropic>=2.20
 brotli>=1.2  # older Brotli breaks the SDK when reading compressed API responses
+fastapi>=0.136
 pydantic>=2.7
 python-dotenv>=1.0
-streamlit>=1.38
 sqlalchemy>=2.0
 psycopg[binary]>=3.2  # only needed for PostgreSQL
-pytest>=8.0
+tzdata>=2026.1  # time zones, which slim hosting images leave out
+uvicorn>=0.30
