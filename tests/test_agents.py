@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime
 
 from booking_assistant.agents.admin_agent import AdminAgent
-from booking_assistant.agents.base import date_context
+from booking_assistant.agents.base import date_context, history_to_messages
 from booking_assistant.agents.booking_agent import BookingAgent
 from booking_assistant.router import MessageRouter
 from tests.conftest import ALICE, BOB, CARA, COACH
@@ -53,7 +53,7 @@ def test_client_asks_for_friday_and_books(repo, booking, settings, clock):
 
 def test_no_date_asks_first_then_offers_this_week_then_the_week_asked_for(repo, booking, settings, clock):
     fake = FakeClaude(
-        [text("Happy to! Do you have a date and time in mind?")],
+        [text("Private or group, and what date and time? I can also send this week's availability.")],
         [tool("find_open_times", start_day="2026-12-17", end_day="2026-12-20")],
         [text("Here's what's open this week.")],
         [tool("find_open_times", start_day="2026-12-21", end_day="2026-12-27")],
@@ -62,7 +62,7 @@ def test_no_date_asks_first_then_offers_this_week_then_the_week_asked_for(repo, 
     router = make_router(fake, repo, booking, settings, clock)
 
     router.handle(ALICE, "i want to book a lesson")
-    assert "mentions no day or period, ask if they have a date and time in mind" in fake.calls[0]["system"]
+    assert "ask in one short text which lesson type they'd like" in fake.calls[0]["system"]
 
     def offered_days(result):
         return sorted({t["day"] for t in json.loads(result["content"])["open_times"]})
@@ -125,6 +125,29 @@ def test_rain_cancel_needs_a_yes_in_a_new_message(repo, booking, settings, clock
     assert booking.upcoming(ALICE) == []
 
 
+def test_replies_never_start_with_a_timestamp(repo, booking, settings, clock):
+    fake = FakeClaude([text("[Thu Dec 17 07:00] Hi Alice!")], [text("[Thu Dec 17 07:00] [Looked up: x] Sure.")])
+    router = make_router(fake, repo, booking, settings, clock)
+    assert router.handle(ALICE, "hi") == "Hi Alice!"
+    assert router.handle(ALICE, "can you help?") == "Sure."
+    assert [m.body for m in repo.conversation(ALICE)] == ["hi", "Hi Alice!", "can you help?", "Sure."]
+
+
+def test_history_notes_stay_out_of_the_agents_own_turns(repo):
+    repo.log_message(ALICE, "in", "what's open?")
+    repo.log_message(ALICE, "out", "[Sat Dec 26 00:33] 9 AM is open.", "agent", "find_open_times()")  # an old reply
+    repo.log_message(ALICE, "out", "A spot opened up!", "system")
+    repo.log_message(ALICE, "in", "yes")
+
+    asked, replied, latest = history_to_messages(repo.conversation(ALICE))
+    assert asked["role"] == "user" and asked["content"].endswith("] what's open?")
+    assert replied == {"role": "assistant", "content": "9 AM is open."}
+    assert latest["role"] == "user"
+    assert "[Looked up before that reply: find_open_times()]" in latest["content"]
+    assert "[Automatic text sent by the system] A spot opened up!" in latest["content"]
+    assert latest["content"].endswith("] yes")
+
+
 def test_agent_failure_sends_fallback(repo, booking, settings, clock):
     fake = FakeClaude()  # empty script: the call raises, like an outage
     fake.beta.messages.create = lambda **kw: (_ for _ in ()).throw(
@@ -170,7 +193,7 @@ def test_coach_asks_again_after_a_new_booking_without_an_apology(repo, booking, 
 
     second = fake.calls[2]
     history = " ".join(m["content"] for m in second["messages"] if isinstance(m["content"], str))
-    assert "[Looked up before this reply: list_bookings(start_day='2026-12-17'" in history
+    assert "[Looked up before that reply: list_bookings(start_day='2026-12-17'" in history
     assert "[Automatic text sent by the system] New booking: Alice" in history
     assert "Each earlier reply was right for the moment it was sent" in second["system"]
     assert repo.conversation(COACH)[1].author == "agent"

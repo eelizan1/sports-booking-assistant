@@ -16,8 +16,9 @@ dashboard, with a text simulator that stands in for the phone, is a React app in
 
 - **Natural conversations.** Two Claude agents with tools: a booking agent for clients and an admin agent
   for the coach. "Can I get a lesson this Friday?" or "anything upcoming?" work without fixed commands.
-- **Helps clients find a time.** A client who asks to book without a date is asked if they have one in mind. If
-  not, the assistant offers the rest of this week, and any other week they ask for, up to 4 weeks ahead (the coach can change that).
+- **Helps clients find a time.** A client who asks to book without a date is asked which lesson type they want and
+  when, and told they can ask for this week's availability. The assistant lists open times only when they ask or have
+  no date in mind, for this week or any other week, up to 4 weeks ahead (the coach can change that).
 - **Rules live in code.** The agents decide what to say. `BookingService` decides every slot, seat
   and waitlist spot. When a rule says no, the reason goes back to the agent so it can explain.
 - **Private lessons and groups.** 1-on-1 lessons and group sessions, with a waitlist. The coach can rename, resize, add
@@ -77,7 +78,7 @@ name when the assistant asks. From then on they are in the list.
 
 1. **Book.** As Alice: "I want to book a session this Friday". Pick a time, then say yes when the assistant
    repeats the details. The coach gets a "New booking" text right then.
-2. **Book without a date.** As Dan: "I'd like to book a lesson". The assistant asks for a date and time in mind. Reply "not really" to get this week's open times, then "what about next week?" for the week after.
+2. **Book without a date.** As Dan: "I'd like to book a lesson". The assistant asks private or group, and what date and time. Reply "what's open this week?" to get this week's open times, then "what about next week?" for the week after.
 3. **Waitlist.** As Bob, ask for Alice's time (he is waitlisted). As Alice: "cancel my lesson". Bob is
    offered the spot. As Bob: "yes".
 4. **Reschedule.** As Bob: "can we move it to Sunday at 10?"

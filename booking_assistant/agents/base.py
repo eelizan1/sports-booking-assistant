@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ log = logging.getLogger("booking_assistant.agents")
 MAX_TOOL_ROUNDS = 8
 HISTORY_LIMIT = 20  # texts of this conversation the agent sees
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+LEADING_NOTES = re.compile(r"^(\s*\[[^\]]*\])+")
 
 
 class AgentUnavailable(RuntimeError):
@@ -84,33 +86,45 @@ def date_context(now: datetime, days: int) -> str:
     return "\n".join(lines)
 
 
+def without_notes(reply: str) -> str:
+    """A reply without any bracketed notes at its start, in case the model copies them from the history."""
+    return LEADING_NOTES.sub("", reply).strip()
+
+
 def history_to_messages(history: list[Message]) -> list[dict]:
     """Stored texts as alternating user / assistant turns, starting with the person.
 
-    Each text carries its time. Earlier agent replies say which tools they used, and texts sent by code
-    are marked as automatic, so the model knows what it checked before and that things happened in between.
+    Notes in brackets give the times, the tools used for each reply and which texts were sent by code, so the
+    model knows what it checked before and that things happened in between. They only go in user turns: an
+    assistant turn is exactly what the agent texted, because the model writes its next reply in the same form.
     """
     turns: list[dict] = []
-    for msg in history:
-        role = "user" if msg.direction == "in" else "assistant"
-        note = f"[{msg.created_at:%a %b %d %H:%M}]"
-        if msg.author == "system":
-            note += " [Automatic text sent by the system]"
-        elif msg.tools_used:
-            note += f" [Looked up before this reply: {msg.tools_used}]"
-        text = f"{note} {msg.body}"
+
+    def add(role: str, text: str) -> None:
         if turns and turns[-1]["role"] == role:
             turns[-1]["content"] += "\n\n" + text
         else:
             turns.append({"role": role, "content": text})
+
+    for msg in history:
+        time = f"[{msg.created_at:%a %b %d %H:%M}]"
+        if msg.direction == "in":
+            add("user", f"{time} {msg.body}")
+        elif msg.author == "system":
+            add("user", f"{time} [Automatic text sent by the system] {msg.body}")
+        else:
+            add("assistant", without_notes(msg.body))
+            if msg.tools_used:
+                add("user", f"[Looked up before that reply: {msg.tools_used}]")
     while turns and turns[0]["role"] != "user":
         turns.pop(0)
     return turns
 
 
 HISTORY_NOTE = """About the conversation history:
-- Each earlier text starts with its time in brackets, and earlier replies list the tools you used for them. \
-The person never saw those notes. Never write such notes in your replies.
+- Notes in square brackets were added by the system: the time of a text, the tools you used for your reply \
+before it, and which texts were sent automatically. The person never wrote or saw those notes. Never write such \
+notes in your replies.
 - Each earlier reply was right for the moment it was sent. Bookings, changes and cancellations happen \
 between texts, so data can change after you answered. That is not a mistake: don't point it out, apologize \
 for it, or correct earlier replies. Answer only the latest message, unless the person asks about an earlier one.
@@ -174,7 +188,8 @@ class ToolAgent(ABC):
             if response.stop_reason == "pause_turn":
                 continue
             if response.stop_reason != "tool_use":
-                return AgentReply("\n".join(b.text for b in response.content if b.type == "text").strip(), used)
+                reply = "\n".join(b.text for b in response.content if b.type == "text")
+                return AgentReply(without_notes(reply), used)
 
             results = []
             for block in (b for b in response.content if b.type == "tool_use"):
