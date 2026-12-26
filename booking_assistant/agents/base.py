@@ -14,6 +14,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from time import perf_counter
 from typing import Any
 
 import anthropic
@@ -137,6 +138,8 @@ from earlier replies.
 class AgentReply:
     text: str
     tools_used: list[str] = field(default_factory=list)
+    claude_calls: int = 0
+    claude_seconds: float = 0.0
 
 
 def describe_call(name: str, args: dict | None) -> str:
@@ -165,7 +168,9 @@ class ToolAgent(ABC):
         by_name = {t.name: t for t in tools}
         used: list[str] = []
         definitions = [t.definition() for t in tools]
-        for _ in range(MAX_TOOL_ROUNDS):
+        claude_seconds = 0.0
+        for call in range(1, MAX_TOOL_ROUNDS + 1):
+            started = perf_counter()
             try:
                 response = self._client.beta.messages.create(
                     model=self._model,
@@ -181,6 +186,7 @@ class ToolAgent(ABC):
             except anthropic.APIError as exc:
                 log.exception("Claude API error")
                 raise AgentUnavailable(f"Claude API error: {exc}") from exc
+            claude_seconds += perf_counter() - started
             if response.stop_reason == "refusal":
                 raise AgentUnavailable("The model declined to answer.")
 
@@ -189,7 +195,7 @@ class ToolAgent(ABC):
                 continue
             if response.stop_reason != "tool_use":
                 reply = "\n".join(b.text for b in response.content if b.type == "text")
-                return AgentReply(without_notes(reply), used)
+                return AgentReply(without_notes(reply), used, call, claude_seconds)
 
             results = []
             for block in (b for b in response.content if b.type == "tool_use"):

@@ -125,6 +125,13 @@ def test_rain_cancel_needs_a_yes_in_a_new_message(repo, booking, settings, clock
     assert booking.upcoming(ALICE) == []
 
 
+def test_each_reply_logs_where_the_time_went(repo, booking, settings, clock, caplog):
+    fake = FakeClaude([tool("my_lessons")], [text("None yet.")])
+    with caplog.at_level("INFO", logger="booking_assistant.timing"):
+        make_router(fake, repo, booking, settings, clock).handle(ALICE, "my lessons?")
+    assert "in 2 Claude calls" in caplog.text and ALICE not in caplog.text
+
+
 def test_replies_never_start_with_a_timestamp(repo, booking, settings, clock):
     fake = FakeClaude([text("[Thu Dec 17 07:00] Hi Alice!")], [text("[Thu Dec 17 07:00] [Looked up: x] Sure.")])
     router = make_router(fake, repo, booking, settings, clock)
